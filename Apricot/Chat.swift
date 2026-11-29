@@ -35,7 +35,7 @@ struct Chat: View {
    @State private var revealMenu = false
    @State private var showActivity = false
    @State private var showDictionary = false
-   @State private var showGallery = false
+   @State private var showLibrary = false
    @State private var showSettings = false
    @State private var showComposer = false
    @State private var selection: String
@@ -75,7 +75,7 @@ struct Chat: View {
                   Stage(prompt: self.$prompt, logs: self.$logs, resource: Binding<(old: String, new: String)>(get: { (old: self.selection, new: self.path.wrappedValue) }, set: { newValue in
                      self.selection = newValue.old
                      self.path.wrappedValue = newValue.new
-                  }), attributes: self.$script.attributes, types: self.$types, labels: self.$labels, likability: self.$likability, choices: self.$choices, words: self.$script.words, active: self.isActive, pause: self.revealMenu || self.showActivity || self.showDictionary || self.showGallery || self.showSettings, idle: self.$isIdle, changing: self.$isChanging, loading: self.$loadingState, discoveries: self.$discoveries, temperature: self.temperature, accent: self.convert(from: self.accent.wrappedValue), scale: self.scale, mute: self.mute)
+                  }), attributes: self.$script.attributes, types: self.$types, labels: self.$labels, likability: self.$likability, choices: self.$choices, words: self.$script.words, active: self.isActive, pause: self.revealMenu || self.showActivity || self.showDictionary || self.showLibrary || self.showSettings, idle: self.$isIdle, changing: self.$isChanging, loading: self.$loadingState, discoveries: self.$discoveries, temperature: self.temperature, accent: self.convert(from: self.accent.wrappedValue), scale: self.scale, mute: self.mute)
                   .frame(
                      minWidth: 0.0,
                      maxWidth: .infinity,
@@ -154,7 +154,7 @@ struct Chat: View {
                      if self.isPeeking {
                         ZStack {
                            ZStack {
-                              Peek(peekable: self.$isPeekable, ready: self.isActive && self.isIdle && !self.loadingState.0 && !self.revealMenu && !self.showActivity && !self.showDictionary && !self.showGallery && !self.showSettings, pause: self.isPaused, onChange: { image in
+                              Peek(peekable: self.$isPeekable, ready: self.isActive && self.isIdle && !self.loadingState.0 && !self.revealMenu && !self.showActivity && !self.showDictionary && !self.showLibrary && !self.showSettings, pause: self.isPaused, onChange: { image in
                                  if self.energy >= 1.0 {
                                     self.choices = nil
                                     self.timestamp = Int(Date().timeIntervalSince1970)
@@ -567,8 +567,8 @@ struct Chat: View {
                      .presentationBackground(.ultraThinMaterial)
                      .presentationDetents([.medium])
                   })
-                  .sheet(isPresented: self.$showGallery, content: {
-                     Gallery(accent: self.convert(from: self.accent.wrappedValue))
+                  .sheet(isPresented: self.$showLibrary, content: {
+                     Library(accent: self.convert(from: self.accent.wrappedValue))
                         .presentationBackground(.ultraThinMaterial)
                         .presentationDetents([.large])
                   })
@@ -955,7 +955,7 @@ struct Chat: View {
                   self.choices = nil
                   self.showActivity = false
                   self.showDictionary = false
-                  self.showGallery = false
+                  self.showLibrary = false
                   self.showSettings = false
                   self.shortcut.type = nil
                   
@@ -976,7 +976,7 @@ struct Chat: View {
                   }
                   
                   self.showActivity = false
-                  self.showGallery = false
+                  self.showLibrary = false
                   self.showSettings = false
                   self.showDictionary = true
                   
@@ -1513,7 +1513,7 @@ struct Chat: View {
                      )
                   VStack(alignment: .center, spacing: 0.0) {
                      Button(action: {
-                        self.showGallery = true
+                        self.showLibrary = true
                         
                         withAnimation {
                            self.isPeeking = false
@@ -1521,7 +1521,7 @@ struct Chat: View {
                         }
                      }) {
                         VStack(alignment: .center, spacing: 8.0) {
-                           Image(systemName: "photo")
+                           Image(systemName: "archivebox")
                               .frame(
                                  width: 16.0,
                                  height: 16.0,
@@ -1533,7 +1533,7 @@ struct Chat: View {
                                  .system(size: 16.0)
                               )
                               .bold()
-                           Text("Gallery")
+                           Text("Library")
                               .foregroundStyle(.primary)
                               .font(.caption)
                               .fontWeight(.semibold)
@@ -8722,7 +8722,7 @@ struct Capture: UIViewControllerRepresentable {
    }
 }
 
-struct Gallery: View {
+struct Library: View {
    let accent: UIColor
    @Environment(\.dismiss) private var dismiss
    @State private var isEditing = false
@@ -8888,7 +8888,7 @@ struct Gallery: View {
          .toolbarBackground(.hidden, for: .navigationBar)
          .toolbar {
             ToolbarItem(placement: .principal) {
-               Text("Gallery")
+               Text("Library")
                   .foregroundStyle(.primary)
                   .font(.headline)
                   .fontWeight(.semibold)
