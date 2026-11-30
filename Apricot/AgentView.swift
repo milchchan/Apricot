@@ -26,6 +26,7 @@ protocol AgentDelegate: AnyObject {
     func agentDidStop(_ agent: AgentView)
     func agentDidChange(_ agent: AgentView, successfully flag: Bool)
     func agentDidUpdate(_ agent: AgentView, background: [[(url: URL?, x: Double, y: Double, width: Double, height: Double, opacity: Double, delay: Double)]]?)
+    func agentDidLongPress(_ agent: AgentView, message: Message)
 }
 
 class AgentView: UIView, @MainActor CAAnimationDelegate, @MainActor AVAudioPlayerDelegate {
@@ -1232,7 +1233,7 @@ class AgentView: UIView, @MainActor CAAnimationDelegate, @MainActor AVAudioPlaye
 
                                     await MainActor.run {
                                         if let self, let characterView = self.characterViews.first {
-                                            self.notify(characterView: characterView, image: image, text: nil, duration: 5.0)
+                                            self.notify(characterView: characterView, image: image, text: nil, duration: 3.0)
                                         }
                                     }
                                 }
@@ -1816,7 +1817,7 @@ class AgentView: UIView, @MainActor CAAnimationDelegate, @MainActor AVAudioPlaye
                                 
                                 await MainActor.run {
                                     for unlockedAchievement in unlockedAchievements {
-                                        self?.notify(characterView: characterView, image: image, text: unlockedAchievement, duration: 5.0)
+                                        self?.notify(characterView: characterView, image: image, text: unlockedAchievement, duration: 3.0)
                                     }
                                 }
                             }
@@ -1827,7 +1828,7 @@ class AgentView: UIView, @MainActor CAAnimationDelegate, @MainActor AVAudioPlaye
                 }
                 
                 if let path = Bundle.main.path(forResource: "Star", ofType: "wav") {
-                    Task.detached { [weak self] in
+                    Task.detached(priority: .userInitiated) { [weak self] in
                         if let file = FileHandle(forReadingAtPath: path) {
                             defer {
                                 try? file.close()
@@ -2163,7 +2164,7 @@ class AgentView: UIView, @MainActor CAAnimationDelegate, @MainActor AVAudioPlaye
 
                         await MainActor.run {
                             if let self, let characterView = self.characterViews.first {
-                                self.notify(characterView: characterView, image: image, text: nil, duration: 5.0)
+                                self.notify(characterView: characterView, image: image, text: nil, duration: 3.0)
                             }
                         }
                     }
@@ -3280,7 +3281,7 @@ class AgentView: UIView, @MainActor CAAnimationDelegate, @MainActor AVAudioPlaye
                     if safeBounds.width > safeBounds.height || self.characterViews.firstIndex(of: characterView) == 0, let characterPath = characterView.path, let soundPath = sound.path {
                         let path = URL(filePath: characterPath).deletingLastPathComponent().appending(path: soundPath, directoryHint: .inferFromPath).path(percentEncoded: false)
                         
-                        Task.detached {
+                        Task.detached(priority: .userInitiated) {
                             if FileManager.default.fileExists(atPath: path), let file = FileHandle(forReadingAtPath: path) {
                                 defer {
                                     try? file.close()
@@ -3316,8 +3317,8 @@ class AgentView: UIView, @MainActor CAAnimationDelegate, @MainActor AVAudioPlaye
                     characterView.stepQueue.removeFirst()
                     
                     if safeBounds.width > safeBounds.height || self.characterViews.firstIndex(of: characterView) == 0 {
-                        Task.detached {
-                            if data.count >= 12, let riff = String(data: data[0..<4], encoding: .ascii), riff == "RIFF", let wave = String(data: data[8..<12], encoding: .ascii), wave == "WAVE", let audioPlayer = try? AVAudioPlayer(data: data) {
+                        Task.detached(priority: .userInitiated) {
+                            if data.count >= 12, data[data.startIndex..<data.startIndex + 4].elementsEqual("RIFF".utf8), data[data.startIndex + 8..<data.startIndex + 12].elementsEqual("WAVE".utf8), let audioPlayer = try? AVAudioPlayer(data: data) {
                                 let audioSession = AVAudioSession.sharedInstance()
                                 let isActivated: Bool
                                 
@@ -3997,7 +3998,7 @@ class AgentView: UIView, @MainActor CAAnimationDelegate, @MainActor AVAudioPlaye
     func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: (any Error)?) {
         self.audioPlayer = nil
     }
-    
+
     class CharacterView: UIScrollView, UIScrollViewDelegate, @MainActor AVAudioPlayerDelegate, @MainActor CLLocationManagerDelegate {
         private var feedbackGenerator: UIImpactFeedbackGenerator? = nil
         weak var parentView: AgentView? = nil
@@ -4147,6 +4148,7 @@ class AgentView: UIView, @MainActor CAAnimationDelegate, @MainActor AVAudioPlaye
                             messageView.clipsToBounds = true
                             messageView.addGestureRecognizer(swipeRightGestureRecognizer)
                             messageView.addGestureRecognizer(swipeLeftGestureRecognizer)
+                            messageView.addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(self.longPressed)))
                             
                             visualEffectView.contentView.insertSubview(messageView, at: count)
                             
@@ -4664,7 +4666,7 @@ class AgentView: UIView, @MainActor CAAnimationDelegate, @MainActor AVAudioPlaye
                 }
             }
         }
-        
+
         @objc private func swiped(sender: UISwipeGestureRecognizer) {
             if sender.state == .ended {
                 for subview in self.balloonView!.subviews {
@@ -4690,6 +4692,14 @@ class AgentView: UIView, @MainActor CAAnimationDelegate, @MainActor AVAudioPlaye
                     }
                 }
             }
+        }
+        
+        @objc private func longPressed(sender: UILongPressGestureRecognizer) {
+            guard sender.state == .began, let message = self.messageQueue.first, message.index >= 0, !message.reverse, let visualEffectView = self.balloonView?.subviews.first(where: { $0 is UIVisualEffectView }) as? UIVisualEffectView, let messageView = visualEffectView.contentView.subviews.first, messageView === sender.view, let parentView = self.parentView else {
+                return
+            }
+            
+            parentView.delegate?.agentDidLongPress(parentView, message: message.source)
         }
         
         func refresh() {
