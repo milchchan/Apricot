@@ -24,7 +24,7 @@ struct ApricotApp: App {
             if self.scenePhase == .background {
                 UIApplication.shared.shortcutItems = [UIApplicationShortcutItem(type: "Dictionary", localizedTitle: String(localized: "Dictionary"), localizedSubtitle: nil, icon: UIApplicationShortcutIcon.init(systemImageName: "book"))]
                 
-                Task.detached(priority: .background) {
+                Task.detached {
                     let request = BGAppRefreshTaskRequest(identifier: "com.milchchan.Apricot.refresh")
                     
                     request.earliestBeginDate = Calendar.current.date(byAdding: .hour, value: 1, to: Date())!
@@ -33,12 +33,10 @@ struct ApricotApp: App {
             }
         }
         .backgroundTask(.appRefresh("com.milchchan.Apricot.refresh")) {
-            Task.detached(priority: .background) {
-                let taskRequest = BGAppRefreshTaskRequest(identifier: "com.milchchan.Apricot.refresh")
-                
-                taskRequest.earliestBeginDate = Calendar.current.date(byAdding: .hour, value: 1, to: Date())!
-                try? await BGTaskScheduler.shared.submitTaskRequest(taskRequest)
-            }
+            let taskRequest = BGAppRefreshTaskRequest(identifier: "com.milchchan.Apricot.refresh")
+
+            taskRequest.earliestBeginDate = Calendar.current.date(byAdding: .hour, value: 1, to: Date())!
+            try? await BGTaskScheduler.shared.submitTaskRequest(taskRequest)
             
             let config = URLSessionConfiguration.background(withIdentifier: "com.milchchan.Apricot.refresh")
             
