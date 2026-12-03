@@ -405,9 +405,7 @@ struct Chat: View {
                                           for _ in 0..<samples {
                                              let word = self.script.words[Int.random(in: 0..<self.script.words.count)]
                                              
-                                             for i in 0..<word.name.count {
-                                                let character = word.name[word.name.index(word.name.startIndex, offsetBy: i)]
-                                                
+                                             for character in word.name {
                                                 if !letterSet.contains(character) && !character.isNewline && !character.isWhitespace {
                                                    letterSet.insert(character)
                                                 }
@@ -1302,9 +1300,7 @@ struct Chat: View {
                               for _ in 0..<samples {
                                  let word = self.script.words[Int.random(in: 0..<self.script.words.count)]
                                  
-                                 for i in 0..<word.name.count {
-                                    let character = word.name[word.name.index(word.name.startIndex, offsetBy: i)]
-                                    
+                                 for character in word.name {
                                     if !letterSet.contains(character) && !character.isNewline && !character.isWhitespace {
                                        letterSet.insert(character)
                                     }
@@ -2042,7 +2038,6 @@ struct Chat: View {
          }
          
          if sequences.isEmpty {
-            var i = 0
             var term = String()
             var modifier = String()
             let tempSequences = Script.shared.characters.reduce(into: [Sequence](), { x, y in
@@ -2056,17 +2051,13 @@ struct Chat: View {
             })
             var oldSequences: [Sequence]? = nil
             
-            while i < word.name.count {
-               let character = word.name[word.name.index(word.name.startIndex, offsetBy: i)]
-               
+            for character in word.name {
                if character.isNewline {
                   modifier.append(contentsOf: term)
                   term.removeAll()
                } else {
                   term.append(character)
                }
-               
-               i += 1
             }
             
             await Script.shared.run(name: first.name, sequences: tempSequences, words: [Word(name: term, attributes: word.attributes)], temperature: temperature) { x in
@@ -4382,18 +4373,14 @@ struct Stage: UIViewRepresentable {
                   modifier = s
                   name = String(line.text[boundaryIndex..<endIndex])
                   
-                  for i in 0..<s.count {
-                     let character = s[s.index(s.startIndex, offsetBy: i)]
-                     
+                  for character in s {
                      if !letterSet.contains(character) && !character.isNewline && !character.isWhitespace {
                         letterSet.insert(character)
                      }
                   }
                }
                
-               for i in 0..<name.count {
-                  let character = name[name.index(name.startIndex, offsetBy: i)]
-                  
+               for character in name {
                   if !letterSet.contains(character) && !character.isNewline && !character.isWhitespace {
                      letterSet.insert(character)
                   }
@@ -4868,22 +4855,17 @@ struct Stage: UIViewRepresentable {
                }
                
                if sequences.isEmpty {
-                  var i = 0
                   var term = String()
                   var modifier = String()
                   var oldSequences: [Sequence]? = nil
                   
-                  while i < word.name.count {
-                     let character = word.name[word.name.index(word.name.startIndex, offsetBy: i)]
-                     
+                  for character in word.name {
                      if character.isNewline {
                         modifier.append(contentsOf: term)
                         term.removeAll()
                      } else {
                         term.append(character)
                      }
-                     
-                     i += 1
                   }
                   
                   await Script.shared.run(name: first.name, sequences: Script.shared.characters.reduce(into: [], { x, y in
@@ -9949,7 +9931,27 @@ struct Player: UIViewRepresentable {
             return
          }
 
-         if self.promptView != nil {
+         if self.promptView == nil {
+            self.isReloading = true
+            self.isLoading = true
+
+            Task { [weak self] in
+               guard self?.isReloading == true, let length = self.map({ view in
+                  max(view.bounds.width, view.bounds.height) * view.traitCollection.displayScale
+               }) else {
+                  return
+               }
+               
+               let frames = await Self.loadFrames(url: url, length: length)
+               
+               guard self?.isReloading == true else {
+                  return
+               }
+               
+               self?.fetchedFrames = frames
+               self?.isReloading = false
+            }
+         } else {
             guard self.isActive || window.windowScene?.activationState == .foregroundActive else {
                return
             }
@@ -9971,26 +9973,6 @@ struct Player: UIViewRepresentable {
                }
                
                self?.audioPlayer = audioPlayer
-               self?.isReloading = false
-            }
-         } else {
-            self.isReloading = true
-            self.isLoading = true
-
-            Task { [weak self] in
-               guard self?.isReloading == true, let length = self.map({ view in
-                  max(view.bounds.width, view.bounds.height) * view.traitCollection.displayScale
-               }) else {
-                  return
-               }
-               
-               let frames = await Self.loadFrames(url: url, length: length)
-               
-               guard self?.isReloading == true else {
-                  return
-               }
-               
-               self?.fetchedFrames = frames
                self?.isReloading = false
             }
          }
