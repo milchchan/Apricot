@@ -192,40 +192,26 @@ class PromptView: UIView {
                     var characters: Set<Character>
                     var randomBuffer = String()
                     
-                    if let scrambleLetters = self.scrambleLetters {
-                        if scrambleLetters.isEmpty {
-                            characters = []
-                            
-                            for k in 0..<self.block.text.count {
-                                let character = self.block.text[self.block.text.index(self.block.text.startIndex, offsetBy: k)]
-                                
-                                if !characters.contains(character) && !character.isNewline && !character.isWhitespace {
-                                    characters.insert(character)
-                                }
-                            }
-                        } else {
-                            characters = scrambleLetters
-                        }
+                    if let scrambleLetters = self.scrambleLetters, !scrambleLetters.isEmpty {
+                        characters = scrambleLetters
                     } else {
-                        characters = []
+                        characters = Set(self.block.text)
                         
-                        for k in 0..<self.block.text.count {
-                            let character = self.block.text[self.block.text.index(self.block.text.startIndex, offsetBy: k)]
-                            
-                            if !characters.contains(character) && !character.isNewline && !character.isWhitespace {
-                                characters.insert(character)
+                        for character in characters {
+                            if character.isNewline || character.isWhitespace {
+                                characters.remove(character)
                             }
                         }
                     }
                     
                     if !characters.isEmpty {
-                        for k in 0..<self.block.type.count {
-                            let character = self.block.text[self.block.text.index(self.block.text.startIndex, offsetBy: k)]
-                            
+                        let candidates = Array(characters)
+
+                        for character in self.block.text.prefix(self.block.type.count) {
                             if character.isNewline {
                                 randomBuffer.append(character)
                             } else {
-                                randomBuffer.append(characters[characters.index(characters.startIndex, offsetBy: Int.random(in: 0..<characters.count))])
+                                randomBuffer.append(candidates[Int.random(in: 0..<candidates.count)])
                             }
                         }
                     }
@@ -233,7 +219,7 @@ class PromptView: UIView {
                     if randomBuffer.count > self.block.type.buffer.count {
                         self.block.current.removeAll()
                         self.block.current.append(self.block.type.buffer)
-                        self.block.current.append(String(randomBuffer[randomBuffer.index(randomBuffer.startIndex, offsetBy: block.type.buffer.count)..<randomBuffer.index(randomBuffer.startIndex, offsetBy: randomBuffer.count)]))
+                        self.block.current.append(contentsOf: randomBuffer.dropFirst(self.block.type.buffer.count))
                         updateRequired = true
                     } else if block.current.count != self.block.type.buffer.count {
                         self.block.current.removeAll()
