@@ -39,6 +39,16 @@ class PromptView: UIView {
             self.accentColor = newValue
         }
     }
+    var period: TimeInterval = 10.0 {
+        didSet {
+            guard self.period.isFinite, self.period > 0.0 else {
+                self.period = oldValue
+                return
+            }
+
+            self.block.elapsed = fmod(self.block.elapsed, oldValue) / oldValue * self.period
+        }
+    }
     
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -69,7 +79,7 @@ class PromptView: UIView {
         self.isInvalidated = true
         self.line = text?.replacingOccurrences(of: "\n", with: "").replacingOccurrences(of: "\r", with: "")
     }
-    
+
     override func didMoveToWindow() {
         super.didMoveToWindow()
         
@@ -83,7 +93,7 @@ class PromptView: UIView {
             displayLink.add(to: .current, forMode: .common)
         }
     }
-    
+
     @objc private func step(displayLink: CADisplayLink) {
         if self.bounds.size.width > 0 && self.bounds.size.height > 0 && self.isRunning {
             let deltaTime = displayLink.targetTimestamp - displayLink.timestamp
@@ -242,7 +252,6 @@ class PromptView: UIView {
                     var index = 0
                     var width = 0.0
                     var maxWidth = 0.0
-                    var translation: Double
                     
                     while index < self.block.current.count {
                         if let attribute = self.block.attributes.first(where: { index >= $0.start && index < $0.end }) {
@@ -408,8 +417,10 @@ class PromptView: UIView {
                         }
                     }
                     
+                    let translation: Double
+
                     if maxWidth > self.bounds.size.width {
-                        translation = fmod(self.block.elapsed, 10.0) / 10.0 * -(maxWidth + margin)
+                        translation = fmod(self.block.elapsed, self.period) / self.period * -(maxWidth + margin)
                         updateRequired = true
                     } else {
                         translation = 0.0
