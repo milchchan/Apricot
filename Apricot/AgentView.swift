@@ -2923,21 +2923,18 @@ class AgentView: UIView, @MainActor CAAnimationDelegate, @MainActor AVAudioPlaye
                                 updateRequired = true
                             }
                         } else {
+                            let type = characterView.messageQueue[0].lines[index].type
                             var characters = [Character]()
                             var randomBuffer = String()
                             
-                            for k in 0..<message.text.count {
-                                let character = message.text[message.text.index(message.text.startIndex, offsetBy: k)]
-                                
+                            for character in message.text {
                                 if !character.isNewline && !character.isWhitespace {
                                     characters.append(character)
                                 }
                             }
                             
                             if !characters.isEmpty {
-                                for k in 0..<characterView.messageQueue[0].lines[index].type.count {
-                                    let character = message.text[message.text.index(message.text.startIndex, offsetBy: k)]
-                                    
+                                for character in message.text.prefix(type.count) {
                                     if character.isNewline {
                                         randomBuffer.append(character)
                                     } else {
@@ -2946,14 +2943,14 @@ class AgentView: UIView, @MainActor CAAnimationDelegate, @MainActor AVAudioPlaye
                                 }
                             }
                             
-                            if randomBuffer.count > characterView.messageQueue[0].lines[index].type.buffer.count {
+                            if randomBuffer.count > type.buffer.count {
                                 characterView.messageQueue[0].lines[index].current.removeAll()
-                                characterView.messageQueue[0].lines[index].current.append(characterView.messageQueue[0].lines[index].type.buffer)
-                                characterView.messageQueue[0].lines[index].current.append(String(randomBuffer[randomBuffer.index(randomBuffer.startIndex, offsetBy: characterView.messageQueue[0].lines[index].type.buffer.count)..<randomBuffer.index(randomBuffer.startIndex, offsetBy: randomBuffer.count)]))
+                                characterView.messageQueue[0].lines[index].current.append(type.buffer)
+                                characterView.messageQueue[0].lines[index].current.append(contentsOf: randomBuffer.dropFirst(type.buffer.count))
                                 updateRequired = true
-                            } else if characterView.messageQueue[0].lines[index].current.count != characterView.messageQueue[0].lines[index].type.buffer.count {
+                            } else if characterView.messageQueue[0].lines[index].current.count != type.buffer.count {
                                 characterView.messageQueue[0].lines[index].current.removeAll()
-                                characterView.messageQueue[0].lines[index].current.append(characterView.messageQueue[0].lines[index].type.buffer)
+                                characterView.messageQueue[0].lines[index].current.append(type.buffer)
                                 updateRequired = true
                             }
                         }
@@ -2969,28 +2966,31 @@ class AgentView: UIView, @MainActor CAAnimationDelegate, @MainActor AVAudioPlaye
                                 return []
                             }()
                             
-                            if !characterView.messageQueue[0].lines[index].current.isEmpty {
+                            let current = characterView.messageQueue[0].lines[index].current
+
+                            if let first = current.first {
                                 var offset = 0
                                 
                                 for i in 0..<index {
                                     offset += characterView.messageQueue[0].lines[i].current.count
                                 }
                                 
-                                var components: [(text: String, highlight: Int?)] = [(text: String(characterView.messageQueue[0].lines[index].current[characterView.messageQueue[0].lines[index].current.startIndex]), highlight: characterView.messageQueue[0].attributes.firstIndex(where: { offset >= $0.start && offset < $0.end }))]
+                                var components: [(text: String, highlight: Int?)] = [(text: String(first), highlight: characterView.messageQueue[0].attributes.firstIndex(where: { offset >= $0.start && offset < $0.end }))]
                                 
-                                for i in 1..<characterView.messageQueue[0].lines[index].current.count {
+                                for (i, character) in current.enumerated().dropFirst() {
+                                    let highlight = characterView.messageQueue[0].attributes.firstIndex(where: { offset + i >= $0.start && offset + i < $0.end })
+
                                     if characterView.messageQueue[0].lines[index].breaks.contains(i) {
                                         lines.append(components)
-                                        components = [(text: String(characterView.messageQueue[0].lines[index].current[characterView.messageQueue[0].lines[index].current.index(characterView.messageQueue[0].lines[index].current.startIndex, offsetBy: i)]), highlight: characterView.messageQueue[0].attributes.firstIndex(where: { offset + i >= $0.start && offset + i < $0.end }))]
+                                        components = [(text: String(character), highlight: highlight)]
                                     } else {
-                                        let highlight = characterView.messageQueue[0].attributes.firstIndex(where: { offset + i >= $0.start && offset + i < $0.end })
                                         var component = components[components.count - 1]
                                         
                                         if highlight == component.highlight {
-                                            component.text.append(characterView.messageQueue[0].lines[index].current[characterView.messageQueue[0].lines[index].current.index(characterView.messageQueue[0].lines[index].current.startIndex, offsetBy: i)])
+                                            component.text.append(character)
                                             components[components.count - 1] = component
                                         } else {
-                                            components.append((text: String(characterView.messageQueue[0].lines[index].current[characterView.messageQueue[0].lines[index].current.index(characterView.messageQueue[0].lines[index].current.startIndex, offsetBy: i)]), highlight: highlight))
+                                            components.append((text: String(character), highlight: highlight))
                                         }
                                     }
                                 }
@@ -4118,7 +4118,6 @@ class AgentView: UIView, @MainActor CAAnimationDelegate, @MainActor AVAudioPlaye
                         if let visualEffectView = subview as? UIVisualEffectView {
                             var content = String()
                             var index = 0
-                            var i = 0
                             var current = String()
                             var text = String()
                             var breaks = Set<Int>()
@@ -4165,9 +4164,9 @@ class AgentView: UIView, @MainActor CAAnimationDelegate, @MainActor AVAudioPlaye
                                 }
                             }
                             
-                            while i < content.count {
-                                let character = content[content.index(content.startIndex, offsetBy: i)]
-                                
+                            let lastOffset = content.count - 1
+
+                            for (position, character) in content.enumerated() {
                                 if character.isNewline {
                                     var labels = [UILabel]()
                                     
@@ -4203,7 +4202,7 @@ class AgentView: UIView, @MainActor CAAnimationDelegate, @MainActor AVAudioPlaye
                                     
                                     lines.append((labels: labels, text: text, breaks: breaks, step: nil, type: (elapsed: -1.0, speed: message.speed, buffer: String(), count: 0), current: String()))
                                     
-                                    if i == content.count - 1 {
+                                    if position == lastOffset {
                                         let messageLabel = UILabel(frame: CGRect.zero)
                                         let maskLayer = CAShapeLayer()
                                         
@@ -4240,8 +4239,6 @@ class AgentView: UIView, @MainActor CAAnimationDelegate, @MainActor AVAudioPlaye
                                     breaks.removeAll()
                                 } else if character.isWhitespace {
                                     if current.isEmpty {
-                                        i += 1
-                                        
                                         continue
                                     }
                                     
@@ -4256,15 +4253,15 @@ class AgentView: UIView, @MainActor CAAnimationDelegate, @MainActor AVAudioPlaye
                                     paragraphStyle.minimumLineHeight = font.lineHeight
                                     paragraphStyle.maximumLineHeight = font.lineHeight
                                     
-                                    for j in 1..<current.count {
+                                    for (j, character) in current.enumerated().dropFirst() {
                                         let highlight = attributes.firstIndex(where: { offset + j >= $0.start && offset + j < $0.end })
                                         var component = components[components.count - 1]
                                         
                                         if highlight == component.highlight {
-                                            component.text.append(current[current.index(current.startIndex, offsetBy: j)])
+                                            component.text.append(character)
                                             components[components.count - 1] = component
                                         } else {
-                                            components.append((text: String(current[current.index(current.startIndex, offsetBy: j)]), highlight: highlight))
+                                            components.append((text: String(character), highlight: highlight))
                                         }
                                     }
                                     
@@ -4289,15 +4286,15 @@ class AgentView: UIView, @MainActor CAAnimationDelegate, @MainActor AVAudioPlaye
                                     paragraphStyle.minimumLineHeight = font.lineHeight
                                     paragraphStyle.maximumLineHeight = font.lineHeight
                                     
-                                    for j in 1..<current.count {
+                                    for (j, character) in current.enumerated().dropFirst() {
                                         let highlight = attributes.firstIndex(where: { offset + j >= $0.start && offset + j < $0.end })
                                         var component = components[components.count - 1]
                                         
                                         if highlight == component.highlight {
-                                            component.text.append(current[current.index(current.startIndex, offsetBy: j)])
+                                            component.text.append(character)
                                             components[components.count - 1] = component
                                         } else {
-                                            components.append((text: String(current[current.index(current.startIndex, offsetBy: j)]), highlight: highlight))
+                                            components.append((text: String(character), highlight: highlight))
                                         }
                                     }
                                     
@@ -4306,23 +4303,19 @@ class AgentView: UIView, @MainActor CAAnimationDelegate, @MainActor AVAudioPlaye
                                     }
                                     
                                     if mutableAttributedString.boundingRect(with: CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX), options: .usesLineFragmentOrigin, context: nil).width > maxLineWidth {
-                                        var spaceIndex: Int? = nil
+                                        var spaceDistance: Int? = nil
                                         
-                                        for j in stride(from: current.count - 1, through: 0, by: -1) {
-                                            let c = current[current.index(current.startIndex, offsetBy: j)]
-                                            
-                                            if c.isWhitespace {
-                                                spaceIndex = j
+                                        for (distance, character) in current.reversed().enumerated() {
+                                            if character.isWhitespace {
+                                                spaceDistance = distance
                                                 
                                                 break
-                                            } else if !c.isASCII {
+                                            } else if !character.isASCII {
                                                 break
                                             }
                                         }
                                         
-                                        if let spaceIndex {
-                                            let distance = -spaceIndex + current.count - 1
-                                            
+                                        if let distance = spaceDistance {
                                             current.removeSubrange(current.startIndex..<current.index(current.endIndex, offsetBy: -distance))
                                             breaks.insert(text.count - distance)
                                         } else {
@@ -4331,8 +4324,6 @@ class AgentView: UIView, @MainActor CAAnimationDelegate, @MainActor AVAudioPlaye
                                         }
                                     }
                                 }
-                                
-                                i += 1
                             }
                             
                             if !text.isEmpty || lines.isEmpty {
