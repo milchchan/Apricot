@@ -77,7 +77,7 @@ class PromptView: UIView {
     func reload(text: String?) {
         self.isReloading = true
         self.isInvalidated = true
-        self.line = text?.replacingOccurrences(of: "\n", with: "").replacingOccurrences(of: "\r", with: "")
+        self.line = text
     }
 
     override func didMoveToWindow() {
