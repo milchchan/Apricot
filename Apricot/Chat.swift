@@ -27,7 +27,7 @@ struct Chat: View {
    @StateObject private var shortcut = Shortcut.shared
    @StateObject private var script: Script
    @State private var prompt: (String?, Word?, Bool, Set<Character>?, (Double, [(String, URL?)], UUID?)?, Int, Double) = (nil, nil, false, nil, nil, 0, 0)
-   @State private var logs = [(id: UUID?, parent: UUID?, from: String?, to: String?, group: Double, raw: String?, content: (text: String?, image: CGImage?), choices: [String]?)]()
+   @State private var logs = [(id: UUID?, reply: UUID?, parent: UUID?, from: String?, to: String?, group: Double, raw: String?, content: (text: String?, image: CGImage?), choices: [String]?, voice: Data?)]()
    @State private var labels = [String]()
    @State private var likability: Double? = nil
    @State private var choices: (Double, [(String, URL?)], UUID?)?
@@ -75,7 +75,7 @@ struct Chat: View {
                   Stage(prompt: self.$prompt, logs: self.$logs, resource: Binding<(old: String, new: String)>(get: { (old: self.selection, new: self.path.wrappedValue) }, set: { newValue in
                      self.selection = newValue.old
                      self.path.wrappedValue = newValue.new
-                  }), attributes: self.$script.attributes, types: self.$types, labels: self.$labels, likability: self.$likability, choices: self.$choices, words: self.$script.words, active: self.isActive, pause: self.revealMenu || self.showActivity || self.showDictionary || self.showLibrary || self.showSettings, idle: self.$isIdle, changing: self.$isChanging, loading: self.$loadingState, discoveries: self.$discoveries, temperature: self.temperature, accent: self.convert(from: self.accent.wrappedValue), scale: self.scale, mute: self.mute)
+                  }), attributes: self.$script.attributes, types: self.$types, labels: self.$labels, likability: self.$likability, choices: self.$choices, words: self.$script.words, discoveries: self.$discoveries, active: self.isActive, pause: self.revealMenu || self.showActivity || self.showDictionary || self.showLibrary || self.showSettings, idle: self.$isIdle, changing: self.$isChanging, loading: self.$loadingState, accent: self.convert(from: self.accent.wrappedValue), scale: self.scale, mute: self.mute, temperature: self.temperature)
                   .frame(
                      minWidth: 0.0,
                      maxWidth: .infinity,
@@ -1132,7 +1132,7 @@ struct Chat: View {
                      }
                   }) {
                      ZStack(alignment: .center) {
-                        Prompt(active: self.isActive, input: self.prompt, accent: self.convert(from: self.accent.wrappedValue), font: UIFont.systemFont(ofSize: round(UIFontDescriptor.preferredFontDescriptor(withTextStyle: .callout).pointSize * 2.0), weight: .semibold))
+                        Prompt(active: self.isActive, accent: self.convert(from: self.accent.wrappedValue), input: self.prompt, font: UIFont.systemFont(ofSize: round(UIFontDescriptor.preferredFontDescriptor(withTextStyle: .callout).pointSize * 2.0), weight: .semibold))
                            .frame(
                               height: ceil(UIFont.systemFont(ofSize: UIFontDescriptor.preferredFontDescriptor(withTextStyle: .callout).pointSize * 2.0, weight: .semibold).lineHeight),
                               alignment: .center
@@ -1715,7 +1715,24 @@ struct Chat: View {
       if let first = queue.first {
          let input = word.name.filter { !$0.isNewline }
          let attributes = word.attributes ?? []
-         let history = self.logs
+         let entries = self.logs.map { log in
+            (reply: log.reply, parent: log.parent, from: log.from, to: log.to, group: log.group, raw: log.raw, content: log.content, choices: log.choices)
+         }
+         let starts = entries.indices.filter { index in
+            let reply = entries[index].reply
+
+            return index == entries.startIndex || reply == nil || reply != entries[index - 1].reply
+         }
+         let history = zip(starts, starts.dropFirst() + [entries.endIndex]).map { start, end in
+            let log = entries[start]
+            var content = log.content
+
+            if log.reply != nil {
+               content.text = entries[start..<end].compactMap { $0.content.text }.joined(separator: "\n")
+            }
+
+            return (id: log.raw == nil ? nil : log.reply, parent: log.parent, from: log.from, to: log.to, group: log.group, raw: log.raw, content: content, choices: log.choices)
+         }
          let historyEnd = parent.flatMap { id in
             history.firstIndex(where: { $0.id == id && $0.from == first.name && $0.to == nil })
          }.map { $0 + 1 } ?? history.endIndex
@@ -1730,8 +1747,7 @@ struct Chat: View {
             queue.removeAll()
          }
 
-         if let group = origin ?? history.last(where: { $0.to == nil })?.group,
-            origin != nil || history.contains(where: { $0.group == group && $0.from == first.name && $0.to == nil && $0.choices?.contains(input) == true }) {
+         if let group = origin ?? history.last(where: { $0.to == nil })?.group, origin != nil || history.contains(where: { $0.group == group && $0.from == first.name && $0.to == nil && $0.choices?.contains(input) == true }) {
             generateRequired = true
             time = group
 
@@ -1794,13 +1810,14 @@ struct Chat: View {
             if let (output, content, likability, terms, state, choices, memory, voice) = await self.generate(messages: messages, voice: mute ? nil : await self.sample(path: first.path, sequences: first.sequences), language: first.language, temperature: temperature) {
                var sequence = Sequence(name: "Activate", state: nil)
                let id = UUID()
+               
                var candidates = terms.reduce(into: [(target: String, words: [Word])]()) { output, value in
                   let term = value.filter { !$0.isEmpty }
-
+                  
                   guard let word = term.last else {
                      return
                   }
-
+                  
                   if term.count == 1 {
                      output.append((target: word, words: [Word(name: word, attributes: nil)]))
                   } else {
@@ -1825,16 +1842,16 @@ struct Chat: View {
                         
                         return
                      }
-
+                     
                      var text = inline.text
-
+                     
                      while let range = text.range(of: candidate.target, options: .caseInsensitive) {
                         if range.lowerBound != text.startIndex {
                            output.append((text: String(text[..<range.lowerBound]), attributes: nil))
                         }
                         
                         var inline = String(text[range])
-
+                        
                         if candidate.words.count > 1, let lastWord = candidate.words.last?.name, let lastRange = inline.range(of: lastWord, options: [.caseInsensitive, .backwards]) {
                            inline.insert("\n", at: lastRange.lowerBound)
                         }
@@ -1846,10 +1863,10 @@ struct Chat: View {
                               words.append(word)
                            }
                         }
-
+                        
                         text = String(text[range.upperBound...])
                      }
-
+                     
                      if !text.isEmpty {
                         output.append((text: text, attributes: nil))
                      }
@@ -1890,49 +1907,49 @@ struct Chat: View {
                      }.value) {
                         prompt.append("\n\(memory)")
                      }
-
+                     
                      var messages: [[String: Any]] = [["role": "system", "content": prompt]]
                      var replies = [UUID: String]()
-
+                     
                      for log in logs where log.from == character.name && log.to == first.name {
                         if let parent = log.parent, let text = log.raw ?? log.content.text {
                            replies[parent] = text
                         }
                      }
-
+                     
                      for log in history[..<historyEnd] where log.from == first.name && log.to == nil {
                         if let id = log.id, let reply = replies[id] {
                            var parts = [[String: Any]]()
-
+                           
                            if let text = log.content.text {
                               parts.append(["type": "text", "text": text])
                            }
-
+                           
                            if let image = log.content.image, let dataURL = (await Task.detached {
                               self.resize(image: image).flatMap { self.convert(image: $0) }
                            }.value) {
                               parts.append(["type": "image", "image": dataURL])
                            }
-
+                           
                            if !parts.isEmpty {
                               messages.append(["role": "user", "content": parts])
                               messages.append(["role": "assistant", "content": reply])
                            }
                         }
                      }
-
+                     
                      messages.append(["role": "user", "content": [["type": "text", "text": content]]])
-
+                     
                      if let (output, content, _, terms, state, _, memory, voice) = await self.generate(messages: messages, voice: mute ? nil : await self.sample(path: character.path, sequences: character.sequences), language: character.language, temperature: temperature) {
                         var sequence = Sequence(name: "Activate", state: nil)
                         let id = UUID()
                         var candidates = terms.reduce(into: [(target: String, words: [Word])]()) { output, value in
                            let term = value.filter { !$0.isEmpty }
-
+                           
                            guard let word = term.last else {
                               return
                            }
-
+                           
                            if term.count == 1 {
                               output.append((target: word, words: [Word(name: word, attributes: nil)]))
                            } else {
@@ -1957,16 +1974,16 @@ struct Chat: View {
                                  
                                  return
                               }
-
+                              
                               var text = inline.text
-
+                              
                               while let range = text.range(of: candidate.target, options: .caseInsensitive) {
                                  if range.lowerBound != text.startIndex {
                                     output.append((text: String(text[..<range.lowerBound]), attributes: nil))
                                  }
                                  
                                  var inline = String(text[range])
-
+                                 
                                  if candidate.words.count > 1, let lastWord = candidate.words.last?.name, let lastRange = inline.range(of: lastWord, options: [.caseInsensitive, .backwards]) {
                                     inline.insert("\n", at: lastRange.lowerBound)
                                  }
@@ -1978,10 +1995,10 @@ struct Chat: View {
                                        words.append(word)
                                     }
                                  }
-
+                                 
                                  text = String(text[range.upperBound...])
                               }
-
+                              
                               if !text.isEmpty {
                                  output.append((text: text, attributes: nil))
                               }
@@ -2064,7 +2081,7 @@ struct Chat: View {
             }
             
             if let oldSequences {
-               var content = [String]()
+               var messages = [(id: UUID?, text: String)]()
                var newSequences = [Sequence]()
                
                if !mute, let prompt = await self.sample(path: first.path, sequences: first.sequences), let language = first.language {
@@ -2075,7 +2092,9 @@ struct Chat: View {
                         var tempSequence = Sequence(name: sequence.name)
                         
                         for (i, step) in sequence.enumerated() {
-                           if case .message(let message) = step {
+                           if case .message(var message) = step {
+                              message.id = UUID()
+                              
                               let s = message.reduce(into: String()) { content, inline in
                                  if inline.attributes == nil {
                                     content.append(inline.text)
@@ -2091,7 +2110,7 @@ struct Chat: View {
                                  generateRequired = true
                               }
                               
-                              content.append(s)
+                              messages.append((message.id, s))
                            } else {
                               tempSequence.append(step)
                            }
@@ -2139,7 +2158,7 @@ struct Chat: View {
                                  generateRequired = true
                               }
                               
-                              content.append(s)
+                              messages.append((m.id, s))
                            } else {
                               tempSequence.append(step)
                            }
@@ -2187,15 +2206,19 @@ struct Chat: View {
                      var tempSequence = Sequence(name: sequence.name)
                      
                      for step in sequence {
-                        if case .message(let message) = step {
+                        if case .message(var message) = step {
+                           message.id = UUID()
                            tempSequence.append(.message(message))
-                           content.append(message.reduce(into: String(), { content, inline in
+                           
+                           let text = message.reduce(into: String()) { content, inline in
                               if inline.attributes == nil {
                                  content.append(inline.text)
                               } else {
                                  content.append(inline.text.filter { !$0.isNewline })
                               }
-                           }))
+                           }
+                           
+                           messages.append((message.id, text))
                         } else {
                            tempSequence.append(step)
                         }
@@ -2237,7 +2260,7 @@ struct Chat: View {
                            }
                            
                            tempSequence.append(.message(m))
-                           content.append(s)
+                           messages.append((m.id, s))
                         } else {
                            tempSequence.append(step)
                         }
@@ -2247,8 +2270,17 @@ struct Chat: View {
                   }
                }
                
-               self.logs.append((id: nil, parent: nil, from: nil, to: first.name, group: time, raw: nil, content: (text: input, image: nil), choices: nil))
-               self.logs.append((id: nil, parent: nil, from: first.name, to: nil, group: time, raw: nil, content: (text: content.joined(separator: "\n"), image: nil), choices: nil))
+               self.logs.append((id: nil, reply: nil, parent: nil, from: nil, to: first.name, group: time, raw: nil, content: (text: input, image: nil), choices: nil, voice: nil))
+
+               let reply = UUID()
+
+               if messages.isEmpty {
+                  messages.append((nil, String()))
+               }
+
+               self.logs.append(contentsOf: messages.map { message in
+                  (id: message.id, reply: reply, parent: nil, from: first.name, to: nil, group: time, raw: nil, content: (text: message.text, image: nil), choices: nil, voice: nil)
+               })
                self.choices = nil
                
                for var sequence in newSequences {
@@ -2265,25 +2297,38 @@ struct Chat: View {
             for i in 0..<sequences.count {
                await Script.shared.run(name: sequences[i].0, sequences: [sequences[i].3], words: []) { x in
                   var y = x
-                  var content = [String]()
-                  let choices: [String]?
-                  
-                  for sequence in x {
+                  var messages = [(id: UUID?, text: String)]()
+
+                  for (index, sequence) in x.enumerated() {
+                     y[index].removeAll(keepingCapacity: true)
+
                      for step in sequence {
-                        if case .message(let message) = step {
-                           content.append(message.reduce(into: String(), { content, inline in
-                              if inline.attributes == nil {
-                                 content.append(inline.text)
-                              } else {
-                                 content.append(inline.text.filter { !$0.isNewline })
-                              }
-                           }))
+                        guard case .message(var message) = step else {
+                           y[index].append(step)
+                           continue
                         }
+
+                        let id = message.id.flatMap { $0 == sequences[i].1 ? $0 : nil } ?? UUID()
+                        
+                        message.id = id
+
+                        let text = message.reduce(into: String()) { content, inline in
+                           if inline.attributes == nil {
+                              content.append(inline.text)
+                           } else {
+                              content.append(inline.text.filter { !$0.isNewline })
+                           }
+                        }
+
+                        messages.append((id, text))
+                        y[index].append(.message(message))
                      }
                   }
-                  
+
                   y.append(Sequence(name: String()))
-                  
+
+                  let choices: [String]?
+
                   if let c = sequences[i].5 {
                      choices = c.reduce(into: [String](), { x, y in
                         x.append(y.0)
@@ -2292,42 +2337,59 @@ struct Chat: View {
                   } else {
                      choices = nil
                   }
-                  
-                  if i > 0 {
-                     self.logs.append((id: sequences[i].1, parent: sequences[0].1, from: sequences[i].0, to: sequences[0].0, group: time, raw: sequences[i].2, content: (text: content.joined(separator: "\n"), image: nil), choices: choices))
-                  } else {
-                     self.logs.append((id: nil, parent: nil, from: nil, to: sequences[i].0, group: time, raw: nil, content: (text: input, image: nil), choices: choices))
-                     self.logs.append((id: sequences[i].1, parent: nil, from: sequences[i].0, to: nil, group: time, raw: sequences[i].2, content: (text: content.joined(separator: "\n"), image: nil), choices: choices))
+
+                  if i == 0 {
+                     self.logs.append((id: nil, reply: nil, parent: nil, from: nil, to: sequences[i].0, group: time, raw: nil, content: (text: input, image: nil), choices: choices, voice: nil))
                   }
-                  
+
+                  let reply = sequences[i].1 ?? UUID()
+                  let parentID = i > 0 ? sequences[0].1 : nil
+                  let to = i > 0 ? sequences[0].0 : nil
+
+                  if messages.isEmpty {
+                     messages.append((nil, String()))
+                  }
+
+                  self.logs.append(contentsOf: messages.enumerated().map { index, message in
+                     (id: message.id, reply: reply, parent: index == 0 ? parentID : nil, from: sequences[i].0, to: to, group: time, raw: index == 0 ? sequences[i].2 : nil, content: (text: message.text, image: nil), choices: index == 0 ? choices : nil, voice: nil)
+                  })
+
                   if let likability = sequences[i].4 {
                      withAnimation {
                         self.likability = likability
                      }
                   }
-                  
+
                   return y
                }
             }
          }
          
-         if self.logs.count > 10 {
+         let responses = self.logs.enumerated().compactMap { index, log -> (index: Int, group: Double)? in
+            if let reply = log.reply, index > 0, self.logs[index - 1].reply == reply {
+               return nil
+            }
+
+            return (index, log.group)
+         }
+         
+         if responses.count > 10 {
             var firstIndices = [Double: Int]()
             
-            for (i, log) in self.logs.enumerated() where firstIndices[log.group] == nil {
+            for (i, log) in responses.enumerated() where firstIndices[log.group] == nil {
                firstIndices[log.group] = i
             }
 
-            var start = self.logs.count - 10
-            var i = self.logs.count
+            var start = responses.count - 10
+            var i = responses.count
             
             while i > start && start > 0 {
                i -= 1
-               start = min(start, firstIndices[self.logs[i].group] ?? i)
+               start = min(start, firstIndices[responses[i].group] ?? i)
             }
 
             if start > 0 {
-               self.logs.removeSubrange(..<start)
+               self.logs.removeSubrange(..<responses[start].index)
             }
          }
       }
@@ -2366,17 +2428,36 @@ struct Chat: View {
             }
             
             var messages: [[String: Any]] = [["role": "system", "content": prompt]]
-            var i = self.logs.count - 1
+            let entries = self.logs.map { log in
+               (reply: log.reply, from: log.from, to: log.to, raw: log.raw, content: log.content)
+            }
+            let starts = entries.indices.filter { index in
+               let reply = entries[index].reply
+
+               return index == entries.startIndex || reply == nil || reply != entries[index - 1].reply
+            }
+            let history = zip(starts, starts.dropFirst() + [entries.endIndex]).map { start, end in
+               let log = entries[start]
+               var content = log.content
+
+               if log.reply != nil {
+                  content.text = entries[start..<end].compactMap { $0.content.text }.joined(separator: "\n")
+               }
+
+               return (from: log.from, to: log.to, raw: log.raw, content: content)
+            }
+
+            var i = history.count - 1
             
             while i > 0 {
-               if self.logs[i].from == first.name && self.logs[i].to == nil && self.logs[i - 1].from == nil && self.logs[i - 1].to == first.name {
+               if history[i].from == first.name && history[i].to == nil && history[i - 1].from == nil && history[i - 1].to == first.name {
                   var parts = [[String: Any]]()
                   
-                  if let text = self.logs[i - 1].content.text {
+                  if let text = history[i - 1].content.text {
                      parts.append(["type": "text", "text": text])
                   }
                   
-                  if let image = self.logs[i - 1].content.image {
+                  if let image = history[i - 1].content.image {
                      if let dataURL = (await Task.detached {
                         var dataURL: String? = nil
                         
@@ -2391,10 +2472,10 @@ struct Chat: View {
                   }
                   
                   if !parts.isEmpty {
-                     if let raw = self.logs[i].raw {
+                     if let raw = history[i].raw {
                         messages.insert(["role": "assistant", "content": raw], at: 1)
                         messages.insert(["role": "user", "content": parts], at: 1)
-                     } else if let text = self.logs[i].content.text {
+                     } else if let text = history[i].content.text {
                         messages.insert(["role": "assistant", "content": text], at: 1)
                         messages.insert(["role": "user", "content": parts], at: 1)
                      }
@@ -2630,25 +2711,38 @@ struct Chat: View {
          for i in 0..<sequences.count {
             await Script.shared.run(name: sequences[i].0, sequences: [sequences[i].3], words: []) { x in
                var y = x
-               var content = [String]()
-               let choices: [String]?
-               
-               for sequence in x {
+               var messages = [(id: UUID?, text: String)]()
+
+               for (index, sequence) in x.enumerated() {
+                  y[index].removeAll(keepingCapacity: true)
+
                   for step in sequence {
-                     if case .message(let message) = step {
-                        content.append(message.reduce(into: String(), { content, inline in
-                           if inline.attributes == nil {
-                              content.append(inline.text)
-                           } else {
-                              content.append(inline.text.filter { !$0.isNewline })
-                           }
-                        }))
+                     guard case .message(var message) = step else {
+                        y[index].append(step)
+                        continue
                      }
+
+                     let id = message.id.flatMap { $0 == sequences[i].1 ? $0 : nil } ?? UUID()
+                     
+                     message.id = id
+
+                     let text = message.reduce(into: String()) { content, inline in
+                        if inline.attributes == nil {
+                           content.append(inline.text)
+                        } else {
+                           content.append(inline.text.filter { !$0.isNewline })
+                        }
+                     }
+
+                     messages.append((id, text))
+                     y[index].append(.message(message))
                   }
                }
-               
+
                y.append(Sequence(name: String()))
-               
+
+               let choices: [String]?
+
                if let c = sequences[i].5 {
                   choices = c.reduce(into: [String](), { x, y in
                      x.append(y.0)
@@ -2657,61 +2751,78 @@ struct Chat: View {
                } else {
                   choices = nil
                }
-               
-               if i > 0 {
-                  self.logs.append((id: sequences[i].1, parent: sequences[0].1, from: sequences[i].0, to: sequences[0].0, group: time, raw: sequences[i].2, content: (text: content.joined(separator: "\n"), image: nil), choices: choices))
-               } else {
+
+               if i == 0 {
                   var index = self.logs.count - 1
-                  
+
                   while index >= 0 {
                      if self.logs[index].content.image != nil {
                         let group = self.logs[index].group
-                        
+
                         for j in stride(from: self.logs.count - 1, through: 0, by: -1) {
                            if self.logs[j].group == group {
                               self.logs.remove(at: j)
                            }
                         }
-                        
+
                         index = self.logs.count - 1
-                        
+
                         continue
                      }
-                     
+
                      index -= 1
                   }
-                  
-                  self.logs.append((id: nil, parent: nil, from: nil, to: sequences[i].0, group: time, raw: nil, content: (text: nil, image: image), choices: choices))
-                  self.logs.append((id: sequences[i].1, parent: nil, from: sequences[i].0, to: nil, group: time, raw: sequences[i].2, content: (text: content.joined(separator: "\n"), image: nil), choices: choices))
+
+                  self.logs.append((id: nil, reply: nil, parent: nil, from: nil, to: sequences[i].0, group: time, raw: nil, content: (text: nil, image: image), choices: choices, voice: nil))
                }
-               
+
+               let reply = sequences[i].1 ?? UUID()
+               let parentID = i > 0 ? sequences[0].1 : nil
+               let to = i > 0 ? sequences[0].0 : nil
+
+               if messages.isEmpty {
+                  messages.append((nil, String()))
+               }
+
+               self.logs.append(contentsOf: messages.enumerated().map { index, message in
+                  (id: message.id, reply: reply, parent: index == 0 ? parentID : nil, from: sequences[i].0, to: to, group: time, raw: index == 0 ? sequences[i].2 : nil, content: (text: message.text, image: nil), choices: index == 0 ? choices : nil, voice: nil)
+               })
+
                if let likability = sequences[i].4 {
                   withAnimation {
                      self.likability = likability
                   }
                }
-               
+
                return y
             }
          }
          
-         if self.logs.count > 10 {
+         let responses = self.logs.enumerated().compactMap { index, log -> (index: Int, group: Double)? in
+            if let reply = log.reply, index > 0, self.logs[index - 1].reply == reply {
+               return nil
+            }
+
+            return (index, log.group)
+         }
+         
+         if responses.count > 10 {
             var firstIndices = [Double: Int]()
             
-            for (i, log) in self.logs.enumerated() where firstIndices[log.group] == nil {
+            for (i, log) in responses.enumerated() where firstIndices[log.group] == nil {
                firstIndices[log.group] = i
             }
 
-            var start = self.logs.count - 10
-            var i = self.logs.count
+            var start = responses.count - 10
+            var i = responses.count
             
             while i > start && start > 0 {
                i -= 1
-               start = min(start, firstIndices[self.logs[i].group] ?? i)
+               start = min(start, firstIndices[responses[i].group] ?? i)
             }
 
             if start > 0 {
-               self.logs.removeSubrange(..<start)
+               self.logs.removeSubrange(..<responses[start].index)
             }
          }
       }
@@ -2791,15 +2902,17 @@ struct Chat: View {
                         try? file.close()
                      }
                      
-                     if let data = try? file.readToEnd(), data.count > 44, let riff = String(data: data[0..<4], encoding: .ascii), riff == "RIFF", let wave = String(data: data[8..<12], encoding: .ascii), wave == "WAVE" && String(data: data[12..<16], encoding: .ascii) == "fmt " {
-                        let sampleRate = data.subdata(in: 24..<28).withUnsafeBytes { $0.load(as: UInt32.self) }
-                        let channels = data.subdata(in: 22..<24).withUnsafeBytes { $0.load(as: UInt16.self) }
-                        let bitsPerSample = data.subdata(in: 34..<36).withUnsafeBytes { $0.load(as: UInt16.self) }
+                     if let data = try? file.readToEnd(), data.count > 44, data[data.startIndex..<data.startIndex + 4].elementsEqual("RIFF".utf8),
+                        data[data.startIndex + 8..<data.startIndex + 12].elementsEqual("WAVE".utf8),
+                        data[data.startIndex + 12..<data.startIndex + 16].elementsEqual("fmt ".utf8) {
+                        let sampleRate = data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 24, as: UInt32.self) }
+                        let channels = data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 22, as: UInt16.self) }
+                        let bitsPerSample = data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 34, as: UInt16.self) }
                         var dataChunkOffset = 36
                         
                         while dataChunkOffset + 8 < data.count {
-                           let chunkID = String(data: data[dataChunkOffset..<dataChunkOffset + 4], encoding: .ascii)
-                           let chunkSize = data.subdata(in: dataChunkOffset + 4..<dataChunkOffset + 8).withUnsafeBytes { $0.load(as: UInt32.self) }
+                           let chunkID = String(data: data[data.startIndex + dataChunkOffset..<data.startIndex + dataChunkOffset + 4], encoding: .ascii)
+                           let chunkSize = data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: dataChunkOffset + 4, as: UInt32.self) }
                            
                            if chunkID == "data" {
                               let duration = Double(Int(chunkSize) / Int(bitsPerSample / 8 * channels)) / Double(sampleRate)
@@ -3303,7 +3416,7 @@ struct Chat: View {
 
 struct Stage: UIViewRepresentable {
    @Binding var prompt: (String?, Word?, Bool, Set<Character>?, (Double, [(String, URL?)], UUID?)?, Int, Double)
-   @Binding var logs: [(id: UUID?, parent: UUID?, from: String?, to: String?, group: Double, raw: String?, content: (text: String?, image: CGImage?), choices: [String]?)]
+   @Binding var logs: [(id: UUID?, reply: UUID?, parent: UUID?, from: String?, to: String?, group: Double, raw: String?, content: (text: String?, image: CGImage?), choices: [String]?, voice: Data?)]
    @Binding var resource: (old: String, new: String)
    @Binding var attributes: [String]
    @Binding var types: Int
@@ -3311,19 +3424,19 @@ struct Stage: UIViewRepresentable {
    @Binding var likability: Double?
    @Binding var choices: (Double, [(String, URL?)], UUID?)?
    @Binding var words: [Word]
+   @Binding var discoveries: [Word]
    var active: Bool
    var pause: Bool
    @Binding var idle: Bool
    @Binding var changing: Bool
    @Binding var loading: (Bool, UInt64)
-   @Binding var discoveries: [Word]
-   var temperature: Double
    var accent: UIColor
    var scale: Double
    var mute: Bool
+   var temperature: Double
    @State var permissions = Set<String>()
    
-   init(prompt: Binding<(String?, Word?, Bool, Set<Character>?, (Double, [(String, URL?)], UUID?)?, Int, Double)>, logs: Binding<[(id: UUID?, parent: UUID?, from: String?, to: String?, group: Double, raw: String?, content: (text: String?, image: CGImage?), choices: [String]?)]>, resource: Binding<(old: String, new: String)>, attributes: Binding<[String]>, types: Binding<Int>, labels: Binding<[String]>, likability: Binding<Double?>, choices: Binding<(Double, [(String, URL?)], UUID?)?>, words: Binding<[Word]>, active: Bool, pause: Bool, idle: Binding<Bool>, changing: Binding<Bool>, loading: Binding<(Bool, UInt64)>, discoveries: Binding<[Word]>, temperature: Double, accent: UIColor, scale: Double, mute: Bool) {
+   init(prompt: Binding<(String?, Word?, Bool, Set<Character>?, (Double, [(String, URL?)], UUID?)?, Int, Double)>, logs: Binding<[(id: UUID?, reply: UUID?, parent: UUID?, from: String?, to: String?, group: Double, raw: String?, content: (text: String?, image: CGImage?), choices: [String]?, voice: Data?)]>, resource: Binding<(old: String, new: String)>, attributes: Binding<[String]>, types: Binding<Int>, labels: Binding<[String]>, likability: Binding<Double?>, choices: Binding<(Double, [(String, URL?)], UUID?)?>, words: Binding<[Word]>, discoveries: Binding<[Word]>, active: Bool, pause: Bool, idle: Binding<Bool>, changing: Binding<Bool>, loading: Binding<(Bool, UInt64)>, accent: UIColor, scale: Double, mute: Bool, temperature: Double) {
       self._prompt = prompt
       self._logs = logs
       self._resource = resource
@@ -3450,7 +3563,7 @@ struct Stage: UIViewRepresentable {
                               
                               let storedWords = self.words
                               
-                              Task.detached { @Sendable [storedWords] in
+                              Task.detached(priority: .utility) { @Sendable [storedWords] in
                                  let encoder = JSONEncoder()
                                  
                                  if let data = try? encoder.encode(storedWords) {
@@ -3687,7 +3800,7 @@ struct Stage: UIViewRepresentable {
    func makeCoordinator() -> Coordinator {
       return Coordinator(self)
    }
-   
+
    class Coordinator: NSObject, AgentDelegate, WallDelegate {
       var uiView: WallView? = nil
       var words = [Word]()
@@ -3765,6 +3878,35 @@ struct Stage: UIViewRepresentable {
       }
       
       func agentWillSpeak(_ agent: AgentView, message: Message) {
+         if let id = message.id, let characterView = agent.characterViews.first(where: { $0.messageQueue.first?.source.id == id }), let index = self.parent.logs.firstIndex(where: { $0.id == id }), self.parent.logs[index].voice == nil {
+            switch characterView.stepQueue.first?.1 {
+            case .audio(let data) where !data.isEmpty:
+               self.parent.logs[index].voice = data
+            case .sound(let sound):
+               if let characterPath = characterView.path, let path = sound.path {
+                  let url = URL(filePath: characterPath).deletingLastPathComponent().appending(path: path, directoryHint: .inferFromPath)
+
+                  if url.pathExtension.lowercased() == "wav" {
+                     self.parent.logs[index].voice = Data()
+
+                     Task.detached(priority: .utility) { [weak self] in
+                        let data = try? Data(contentsOf: url)
+
+                        await MainActor.run {
+                           guard let self, let index = self.parent.logs.firstIndex(where: { $0.id == id }), self.parent.logs[index].voice?.isEmpty == true else {
+                              return
+                           }
+
+                           self.parent.logs[index].voice = data.flatMap { $0.isEmpty ? nil : $0 }
+                        }
+                     }
+                  }
+               }
+            default:
+               break
+            }
+         }
+
          let nowDate = Date()
          var rawLines = [(text: String(), attributes: [(name: String?, start: Int, end: Int, term: Range<Int>)](), timestamp: nowDate)]
          
@@ -4071,7 +4213,7 @@ struct Stage: UIViewRepresentable {
                      
                      let storedWords = self.parent.words
                      
-                     Task.detached { @Sendable [storedWords] in
+                     Task.detached(priority: .utility) { @Sendable [storedWords] in
                         let encoder = JSONEncoder()
                         
                         if let data = try? encoder.encode(storedWords) {
@@ -4158,6 +4300,28 @@ struct Stage: UIViewRepresentable {
          }
       }
       
+      func agentDidLongPress(_ agent: AgentView, message: Message) {
+         guard let id = message.id, let characterView = agent.characterViews.first(where: { $0.messageQueue.first?.source.id == id }), let log = self.parent.logs.first(where: { $0.id == id }), let wave = log.voice, !wave.isEmpty, let text = log.content.text else {
+            return
+         }
+
+         Task.detached { [weak agent, weak characterView] in
+            let image: UIImage
+            
+            if self.save(wave, text: text) {
+               image = UIImage(systemName: "arrow.down.doc", withConfiguration: UIImage.SymbolConfiguration(font: .systemFont(ofSize: UIFontDescriptor.preferredFontDescriptor(withTextStyle: .caption1).pointSize, weight: .bold)))!.applyingSymbolConfiguration(.preferringMonochrome())!
+            } else {
+               image = UIImage(systemName: "exclamationmark.triangle", withConfiguration: UIImage.SymbolConfiguration(font: .systemFont(ofSize: UIFontDescriptor.preferredFontDescriptor(withTextStyle: .caption1).pointSize, weight: .bold)))!.applyingSymbolConfiguration(.preferringMonochrome())!
+            }
+            
+            await MainActor.run { [weak agent, weak characterView] in
+               if let agent, let characterView, characterView.superview === agent {
+                  agent.notify(characterView: characterView, image: image, text: nil, duration: 3.0)
+               }
+            }
+         }
+      }
+
       func wallCanSelect(_ wall: WallView, at index: Int) -> Bool {
          return wall.lines.indices.contains(index) && !wall.lines[index].attributes.isEmpty
       }
@@ -4281,7 +4445,7 @@ struct Stage: UIViewRepresentable {
       }
       
       func wallDidLoad(_ wall: WallView, frames: [(image: CGImage, delay: Double)]) {
-         Task.detached { [weak self] in
+         Task.detached(priority: .utility) { [weak self] in
             var hasher = SHA256()
             
             for frame in frames {
@@ -4334,7 +4498,7 @@ struct Stage: UIViewRepresentable {
 
                   if CGImageDestinationFinalize(destination), self.save(data as Data, to: url) {
                      let image = UIImage(systemName: "arrow.down.doc", withConfiguration: UIImage.SymbolConfiguration(font: .systemFont(ofSize: UIFontDescriptor.preferredFontDescriptor(withTextStyle: .caption1).pointSize, weight: .bold)))!.applyingSymbolConfiguration(.preferringMonochrome())!
-                     
+
                      await MainActor.run {
                         guard let uiView = self.uiView else {
                            return
@@ -4376,12 +4540,31 @@ struct Stage: UIViewRepresentable {
                   queue.removeAll()
                }
 
-               if let group = self.parent.logs.last(where: { $0.to == nil })?.group, self.parent.logs.contains(where: { $0.group == group && $0.from == first.name && $0.to == nil && $0.choices?.contains(input) == true }) {
+               let entries = self.parent.logs.map { log in
+                  (reply: log.reply, parent: log.parent, from: log.from, to: log.to, group: log.group, raw: log.raw, content: log.content, choices: log.choices)
+               }
+               let starts = entries.indices.filter { index in
+                  let reply = entries[index].reply
+
+                  return index == entries.startIndex || reply == nil || reply != entries[index - 1].reply
+               }
+               let history = zip(starts, starts.dropFirst() + [entries.endIndex]).map { start, end in
+                  let log = entries[start]
+                  var content = log.content
+
+                  if log.reply != nil {
+                     content.text = entries[start..<end].compactMap { $0.content.text }.joined(separator: "\n")
+                  }
+
+                  return (id: log.raw == nil ? nil : log.reply, parent: log.parent, from: log.from, to: log.to, group: log.group, raw: log.raw, content: content, choices: log.choices)
+               }
+
+               if let group = history.last(where: { $0.to == nil })?.group, history.contains(where: { $0.group == group && $0.from == first.name && $0.to == nil && $0.choices?.contains(input) == true }) {
                   generateRequired = true
                   time = group
 
                   if multiple {
-                     logs = self.parent.logs.filter { $0.group == group }
+                     logs = history.filter { $0.group == group }
                   } else {
                      logs = []
                   }
@@ -4412,7 +4595,18 @@ struct Stage: UIViewRepresentable {
                   
                   var messages: [[String: Any]] = [["role": "system", "content": prompt]]
 
-                  for log in self.parent.logs {
+                  let entries = self.parent.logs.map { log in
+                     (reply: log.reply, from: log.from, to: log.to, raw: log.raw, content: log.content)
+                  }
+                  let starts = entries.indices.filter { index in
+                     let reply = entries[index].reply
+
+                     return index == entries.startIndex || reply == nil || reply != entries[index - 1].reply
+                  }
+
+                  for (start, end) in zip(starts, starts.dropFirst() + [entries.endIndex]) {
+                     let log = entries[start]
+
                      if log.from == nil && log.to == first.name {
                         var parts = [[String: Any]]()
 
@@ -4429,8 +4623,12 @@ struct Stage: UIViewRepresentable {
                         if !parts.isEmpty {
                            messages.append(["role": "user", "content": parts])
                         }
-                     } else if log.from == first.name && log.to == nil, let text = log.raw ?? log.content.text {
-                        messages.append(["role": "assistant", "content": text])
+                     } else if log.from == first.name && log.to == nil {
+                        let text = log.raw ?? (log.reply == nil ? log.content.text : entries[start..<end].compactMap { $0.content.text }.joined(separator: "\n"))
+
+                        if let text {
+                           messages.append(["role": "assistant", "content": text])
+                        }
                      }
                   }
 
@@ -4708,7 +4906,7 @@ struct Stage: UIViewRepresentable {
                   }
                   
                   if let oldSequences {
-                     var content = [String]()
+                     var messages = [(id: UUID?, text: String)]()
                      var newSequences = [Sequence]()
                      
                      if !mute, let prompt = await self.sample(path: first.path, sequences: first.sequences), let language = first.language {
@@ -4719,7 +4917,9 @@ struct Stage: UIViewRepresentable {
                               var tempSequence = Sequence(name: sequence.name)
                               
                               for (i, step) in sequence.enumerated() {
-                                 if case .message(let message) = step {
+                                 if case .message(var message) = step {
+                                    message.id = UUID()
+                                    
                                     let s = message.reduce(into: String()) { content, inline in
                                        if inline.attributes == nil {
                                           content.append(inline.text)
@@ -4735,7 +4935,7 @@ struct Stage: UIViewRepresentable {
                                        generateRequired = true
                                     }
                                     
-                                    content.append(s)
+                                    messages.append((message.id, s))
                                  } else {
                                     tempSequence.append(step)
                                  }
@@ -4783,7 +4983,7 @@ struct Stage: UIViewRepresentable {
                                        generateRequired = true
                                     }
                                     
-                                    content.append(s)
+                                    messages.append((m.id, s))
                                  } else {
                                     tempSequence.append(step)
                                  }
@@ -4831,15 +5031,19 @@ struct Stage: UIViewRepresentable {
                            var tempSequence = Sequence(name: sequence.name)
                            
                            for step in sequence {
-                              if case .message(let message) = step {
+                              if case .message(var message) = step {
+                                 message.id = UUID()
                                  tempSequence.append(.message(message))
-                                 content.append(message.reduce(into: String(), { content, inline in
+                                 
+                                 let text = message.reduce(into: String()) { content, inline in
                                     if inline.attributes == nil {
                                        content.append(inline.text)
                                     } else {
                                        content.append(inline.text.filter { !$0.isNewline })
                                     }
-                                 }))
+                                 }
+                                 
+                                 messages.append((message.id, text))
                               } else {
                                  tempSequence.append(step)
                               }
@@ -4881,7 +5085,7 @@ struct Stage: UIViewRepresentable {
                                  }
                                  
                                  tempSequence.append(.message(m))
-                                 content.append(s)
+                                 messages.append((m.id, s))
                               } else {
                                  tempSequence.append(step)
                               }
@@ -4891,8 +5095,17 @@ struct Stage: UIViewRepresentable {
                         }
                      }
                      
-                     self.parent.logs.append((id: nil, parent: nil, from: nil, to: first.name, group: time, raw: nil, content: (text: input, image: nil), choices: nil))
-                     self.parent.logs.append((id: nil, parent: nil, from: first.name, to: nil, group: time, raw: nil, content: (text: content.joined(separator: "\n"), image: nil), choices: nil))
+                     self.parent.logs.append((id: nil, reply: nil, parent: nil, from: nil, to: first.name, group: time, raw: nil, content: (text: input, image: nil), choices: nil, voice: nil))
+
+                     let reply = UUID()
+
+                     if messages.isEmpty {
+                        messages.append((nil, String()))
+                     }
+
+                     self.parent.logs.append(contentsOf: messages.map { message in
+                        (id: message.id, reply: reply, parent: nil, from: first.name, to: nil, group: time, raw: nil, content: (text: message.text, image: nil), choices: nil, voice: nil)
+                     })
                      self.parent.choices = nil
                      
                      for var sequence in newSequences {
@@ -4907,25 +5120,38 @@ struct Stage: UIViewRepresentable {
                   for i in 0..<sequences.count {
                      await Script.shared.run(name: sequences[i].0, sequences: [sequences[i].3], words: []) { x in
                         var y = x
-                        var content = [String]()
-                        let choices: [String]?
-                        
-                        for sequence in x {
+                        var messages = [(id: UUID?, text: String)]()
+
+                        for (index, sequence) in x.enumerated() {
+                           y[index].removeAll(keepingCapacity: true)
+
                            for step in sequence {
-                              if case .message(let message) = step {
-                                 content.append(message.reduce(into: String(), { content, inline in
-                                    if inline.attributes == nil {
-                                       content.append(inline.text)
-                                    } else {
-                                       content.append(inline.text.filter { !$0.isNewline })
-                                    }
-                                 }))
+                              guard case .message(var message) = step else {
+                                 y[index].append(step)
+                                 continue
                               }
+
+                              let id = message.id.flatMap { $0 == sequences[i].1 ? $0 : nil } ?? UUID()
+                              
+                              message.id = id
+
+                              let text = message.reduce(into: String()) { content, inline in
+                                 if inline.attributes == nil {
+                                    content.append(inline.text)
+                                 } else {
+                                    content.append(inline.text.filter { !$0.isNewline })
+                                 }
+                              }
+
+                              messages.append((id, text))
+                              y[index].append(.message(message))
                            }
                         }
-                        
+
                         y.append(Sequence(name: String()))
-                        
+
+                        let choices: [String]?
+
                         if let c = sequences[i].5 {
                            choices = c.reduce(into: [String](), { x, y in
                               x.append(y.0)
@@ -4934,20 +5160,29 @@ struct Stage: UIViewRepresentable {
                         } else {
                            choices = nil
                         }
-                        
-                        if i > 0 {
-                           self.parent.logs.append((id: sequences[i].1, parent: sequences[0].1, from: sequences[i].0, to: sequences[0].0, group: time, raw: sequences[i].2, content: (text: content.joined(separator: "\n"), image: nil), choices: choices))
-                        } else {
-                           self.parent.logs.append((id: nil, parent: nil, from: nil, to: sequences[i].0, group: time, raw: nil, content: (text: input, image: nil), choices: choices))
-                           self.parent.logs.append((id: sequences[i].1, parent: nil, from: sequences[i].0, to: nil, group: time, raw: sequences[i].2, content: (text: content.joined(separator: "\n"), image: nil), choices: choices))
+
+                        if i == 0 {
+                           self.parent.logs.append((id: nil, reply: nil, parent: nil, from: nil, to: sequences[i].0, group: time, raw: nil, content: (text: input, image: nil), choices: choices, voice: nil))
                         }
-                        
+
+                        let reply = sequences[i].1 ?? UUID()
+                        let parentID = i > 0 ? sequences[0].1 : nil
+                        let to = i > 0 ? sequences[0].0 : nil
+
+                        if messages.isEmpty {
+                           messages.append((nil, String()))
+                        }
+
+                        self.parent.logs.append(contentsOf: messages.enumerated().map { index, message in
+                           (id: message.id, reply: reply, parent: index == 0 ? parentID : nil, from: sequences[i].0, to: to, group: time, raw: index == 0 ? sequences[i].2 : nil, content: (text: message.text, image: nil), choices: index == 0 ? choices : nil, voice: nil)
+                        })
+
                         if let likability = sequences[i].4 {
                            withAnimation {
                               self.parent.likability = likability
                            }
                         }
-                        
+
                         return y
                      }
                   }
@@ -4981,7 +5216,18 @@ struct Stage: UIViewRepresentable {
                
                var messages: [[String: Any]] = [["role": "system", "content": prompt]]
 
-               for log in self.parent.logs {
+               let entries = self.parent.logs.map { log in
+                  (reply: log.reply, from: log.from, to: log.to, raw: log.raw, content: log.content)
+               }
+               let starts = entries.indices.filter { index in
+                  let reply = entries[index].reply
+
+                  return index == entries.startIndex || reply == nil || reply != entries[index - 1].reply
+               }
+
+               for (start, end) in zip(starts, starts.dropFirst() + [entries.endIndex]) {
+                  let log = entries[start]
+
                   if log.from == nil && log.to == first.name {
                      var parts = [[String: Any]]()
 
@@ -4998,8 +5244,12 @@ struct Stage: UIViewRepresentable {
                      if !parts.isEmpty {
                         messages.append(["role": "user", "content": parts])
                      }
-                  } else if log.from == first.name && log.to == nil, let text = log.raw ?? log.content.text {
-                     messages.append(["role": "assistant", "content": text])
+                  } else if log.from == first.name && log.to == nil {
+                     let text = log.raw ?? (log.reply == nil ? log.content.text : entries[start..<end].compactMap { $0.content.text }.joined(separator: "\n"))
+
+                     if let text {
+                        messages.append(["role": "assistant", "content": text])
+                     }
                   }
                }
 
@@ -5216,25 +5466,38 @@ struct Stage: UIViewRepresentable {
                for i in 0..<sequences.count {
                   await Script.shared.run(name: sequences[i].0, sequences: [sequences[i].3], words: []) { x in
                      var y = x
-                     var content = [String]()
-                     let choices: [String]?
-                     
-                     for sequence in x {
+                     var messages = [(id: UUID?, text: String)]()
+
+                     for (index, sequence) in x.enumerated() {
+                        y[index].removeAll(keepingCapacity: true)
+
                         for step in sequence {
-                           if case .message(let message) = step {
-                              content.append(message.reduce(into: String(), { content, inline in
-                                 if inline.attributes == nil {
-                                    content.append(inline.text)
-                                 } else {
-                                    content.append(inline.text.filter { !$0.isNewline })
-                                 }
-                              }))
+                           guard case .message(var message) = step else {
+                              y[index].append(step)
+                              continue
                            }
+
+                           let id = message.id.flatMap { $0 == sequences[i].1 ? $0 : nil } ?? UUID()
+                           
+                           message.id = id
+
+                           let text = message.reduce(into: String()) { content, inline in
+                              if inline.attributes == nil {
+                                 content.append(inline.text)
+                              } else {
+                                 content.append(inline.text.filter { !$0.isNewline })
+                              }
+                           }
+
+                           messages.append((id, text))
+                           y[index].append(.message(message))
                         }
                      }
-                     
+
                      y.append(Sequence(name: String()))
-                     
+
+                     let choices: [String]?
+
                      if let c = sequences[i].5 {
                         choices = c.reduce(into: [String](), { x, y in
                            x.append(y.0)
@@ -5243,19 +5506,25 @@ struct Stage: UIViewRepresentable {
                      } else {
                         choices = nil
                      }
-                     
-                     if i > 0 {
-                        self.parent.logs.append((id: sequences[i].1, parent: sequences[0].1, from: sequences[i].0, to: sequences[0].0, group: time, raw: sequences[i].2, content: (text: content.joined(separator: "\n"), image: nil), choices: choices))
-                     } else {
-                        self.parent.logs.append((id: sequences[i].1, parent: nil, from: sequences[i].0, to: nil, group: time, raw: sequences[i].2, content: (text: content.joined(separator: "\n"), image: nil), choices: choices))
+
+                     let reply = sequences[i].1 ?? UUID()
+                     let parentID = i > 0 ? sequences[0].1 : nil
+                     let to = i > 0 ? sequences[0].0 : nil
+
+                     if messages.isEmpty {
+                        messages.append((nil, String()))
                      }
-                     
+
+                     self.parent.logs.append(contentsOf: messages.enumerated().map { index, message in
+                        (id: message.id, reply: reply, parent: index == 0 ? parentID : nil, from: sequences[i].0, to: to, group: time, raw: index == 0 ? sequences[i].2 : nil, content: (text: message.text, image: nil), choices: index == 0 ? choices : nil, voice: nil)
+                     })
+
                      if let likability = sequences[i].4 {
                         withAnimation {
                            self.parent.likability = likability
                         }
                      }
-                     
+
                      return y
                   }
                }
@@ -5263,23 +5532,31 @@ struct Stage: UIViewRepresentable {
                return false
             }
             
-            if self.parent.logs.count > 10 {
+            let responses = self.parent.logs.enumerated().compactMap { index, log -> (index: Int, group: Double)? in
+               if let reply = log.reply, index > 0, self.parent.logs[index - 1].reply == reply {
+                  return nil
+               }
+
+               return (index, log.group)
+            }
+
+            if responses.count > 10 {
                var firstIndices = [Double: Int]()
                
-               for (i, log) in self.parent.logs.enumerated() where firstIndices[log.group] == nil {
+               for (i, log) in responses.enumerated() where firstIndices[log.group] == nil {
                   firstIndices[log.group] = i
                }
 
-               var start = self.parent.logs.count - 10
-               var i = self.parent.logs.count
+               var start = responses.count - 10
+               var i = responses.count
                
                while i > start && start > 0 {
                   i -= 1
-                  start = min(start, firstIndices[self.parent.logs[i].group] ?? i)
+                  start = min(start, firstIndices[responses[i].group] ?? i)
                }
 
                if start > 0 {
-                  self.parent.logs.removeSubrange(..<start)
+                  self.parent.logs.removeSubrange(..<responses[start].index)
                }
             }
          }
@@ -5334,6 +5611,127 @@ struct Stage: UIViewRepresentable {
          return (try? (FileManager.default.replaceItemAt(url, withItemAt: temporaryURL) ?? url)) != nil
       }
       
+      private nonisolated func save(_ wave: Data, text: String) -> Bool {
+         guard wave.count >= 12, wave[wave.startIndex..<wave.startIndex + 4].elementsEqual("RIFF".utf8), wave[wave.startIndex + 8..<wave.startIndex + 12].elementsEqual("WAVE".utf8), !text.utf8.contains(0) else {
+            return false
+         }
+
+         let length = wave.withUnsafeBytes { Int(UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: 4, as: UInt32.self))) }
+
+         guard length >= 4, length <= wave.count - 8 else {
+            return false
+         }
+
+         let end = wave.startIndex + 8 + length
+         var chunks = [(name: String, range: Range<Int>, data: Range<Int>)]()
+         var offset = wave.startIndex + 12
+
+         while offset < end {
+            guard end - offset >= 8 else {
+               return false
+            }
+
+            let length = wave.withUnsafeBytes { Int(UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: offset + 4 - wave.startIndex, as: UInt32.self))) }
+            let start = offset + 8
+            let next = start + length + length % 2
+
+            guard next <= end else {
+               return false
+            }
+
+            chunks.append((String(decoding: wave[offset..<offset + 4], as: UTF8.self), offset..<next, start..<(start + length)))
+            offset = next
+         }
+
+         guard let format = chunks.first(where: { $0.name == "fmt " }), format.data.count >= 16, let audio = chunks.first(where: { $0.name == "data" }), !audio.data.isEmpty, format.range.lowerBound < audio.range.lowerBound else {
+            return false
+         }
+
+         var comment = Data(text.utf8)
+
+         comment.append(0)
+
+         guard let commentSize = UInt32(exactly: comment.count) else {
+            return false
+         }
+
+         var info = Data("INFO".utf8)
+
+         info.append(contentsOf: "ICMT".utf8)
+         withUnsafeBytes(of: commentSize.littleEndian) { info.append(contentsOf: $0) }
+         info.append(comment)
+
+         if comment.count % 2 != 0 {
+            info.append(0)
+         }
+
+         var cset = Data()
+
+         withUnsafeBytes(of: UInt16(65001).littleEndian) { cset.append(contentsOf: $0) }
+         cset.append(contentsOf: [0, 0, 0, 0, 0, 0])
+
+         var result = Data("RIFF\0\0\0\0WAVE".utf8)
+
+         for part in chunks where part.name != "CSET" && !(part.name == "LIST" && wave[part.data.prefix(4)].elementsEqual("INFO".utf8)) {
+
+            if part.range == audio.range {
+               for (name, payload) in [("CSET", cset), ("LIST", info)] {
+                  guard let size = UInt32(exactly: payload.count) else {
+                     return false
+                  }
+
+                  result.append(contentsOf: name.utf8)
+                  withUnsafeBytes(of: size.littleEndian) { result.append(contentsOf: $0) }
+                  result.append(payload)
+
+                  if payload.count % 2 != 0 {
+                     result.append(0)
+                  }
+               }
+            }
+
+            result.append(contentsOf: wave[part.range])
+         }
+
+         guard let size = UInt32(exactly: result.count - 8) else {
+            return false
+         }
+
+         withUnsafeBytes(of: size.littleEndian) { result.replaceSubrange(4..<8, with: $0) }
+
+         let stem = self.encode(SHA256.hash(data: result))
+         let suffix = stem.suffix(16)
+         let directory = URL.documentsDirectory
+         let isNew = {
+            guard let urls = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isRegularFileKey], options: .skipsHiddenFiles) else {
+               return false
+            }
+
+            return !urls.contains { url in
+               let name = url.deletingPathExtension().lastPathComponent
+
+               return url.pathExtension.lowercased() == "wav" && name.uppercased().hasSuffix(suffix) && name.wholeMatch(of: /(?i)[0-9A-HJKMNP-TV-Z]{26}/) != nil && (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+            }
+         }
+
+         guard (try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)) != nil, isNew() else {
+            return false
+         }
+
+         let destination = directory.appending(path: "\(stem).wav", directoryHint: .notDirectory)
+         let temporaryURL = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .notDirectory)
+
+         defer {
+            try? FileManager.default.removeItem(at: temporaryURL)
+         }
+
+         guard (try? result.write(to: temporaryURL)) != nil, isNew() else {
+            return false
+         }
+
+         return (try? FileManager.default.moveItem(at: temporaryURL, to: destination)) != nil
+      }
+
       private func sample(path: String, sequences: [Sequence]) async -> Data? {
          return await Task.detached {
             var sequenceQueue = sequences
@@ -5355,15 +5753,17 @@ struct Stage: UIViewRepresentable {
                            try? file.close()
                         }
                         
-                        if let data = try? file.readToEnd(), data.count > 44, let riff = String(data: data[0..<4], encoding: .ascii), riff == "RIFF", let wave = String(data: data[8..<12], encoding: .ascii), wave == "WAVE" && String(data: data[12..<16], encoding: .ascii) == "fmt " {
-                           let sampleRate = data.subdata(in: 24..<28).withUnsafeBytes { $0.load(as: UInt32.self) }
-                           let channels = data.subdata(in: 22..<24).withUnsafeBytes { $0.load(as: UInt16.self) }
-                           let bitsPerSample = data.subdata(in: 34..<36).withUnsafeBytes { $0.load(as: UInt16.self) }
+                        if let data = try? file.readToEnd(), data.count > 44, data[data.startIndex..<data.startIndex + 4].elementsEqual("RIFF".utf8),
+                           data[data.startIndex + 8..<data.startIndex + 12].elementsEqual("WAVE".utf8),
+                           data[data.startIndex + 12..<data.startIndex + 16].elementsEqual("fmt ".utf8) {
+                           let sampleRate = data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 24, as: UInt32.self) }
+                           let channels = data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 22, as: UInt16.self) }
+                           let bitsPerSample = data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 34, as: UInt16.self) }
                            var dataChunkOffset = 36
                            
                            while dataChunkOffset + 8 < data.count {
-                              let chunkID = String(data: data[dataChunkOffset..<dataChunkOffset + 4], encoding: .ascii)
-                              let chunkSize = data.subdata(in: dataChunkOffset + 4..<dataChunkOffset + 8).withUnsafeBytes { $0.load(as: UInt32.self) }
+                              let chunkID = String(data: data[data.startIndex + dataChunkOffset..<data.startIndex + dataChunkOffset + 4], encoding: .ascii)
+                              let chunkSize = data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: dataChunkOffset + 4, as: UInt32.self) }
                               
                               if chunkID == "data" {
                                  let duration = Double(Int(chunkSize) / Int(bitsPerSample / 8 * channels)) / Double(sampleRate)
@@ -5592,8 +5992,8 @@ struct Stage: UIViewRepresentable {
 
 struct Prompt: UIViewRepresentable {
    let active: Bool
-   let input: (String?, Word?, Bool, Set<Character>?, (Double, [(String, URL?)], UUID?)?, Int, Double)?
    let accent: UIColor
+   let input: (String?, Word?, Bool, Set<Character>?, (Double, [(String, URL?)], UUID?)?, Int, Double)?
    let font: UIFont
    
    func makeUIView(context: Context) -> PromptView {
@@ -6231,7 +6631,7 @@ struct Activity: View {
    @Binding private var words: [Word]
    private let scores: [String: (String, Double, [String]?, Date)]
    private let characters: [(name: String, language: String?, sequences: [Sequence])]
-   @Binding private var logs: [(id: UUID?, parent: UUID?, from: String?, to: String?, group: Double, raw: String?, content: (text: String?, image: CGImage?), choices: [String]?)]
+   @Binding private var logs: [(id: UUID?, reply: UUID?, parent: UUID?, from: String?, to: String?, group: Double, raw: String?, content: (text: String?, image: CGImage?), choices: [String]?, voice: Data?)]
    @Environment(\.dismiss) private var dismiss
    @Namespace private var topID
    @State private var mode = 0
@@ -6241,8 +6641,9 @@ struct Activity: View {
    @State private var achievements: [String]? = nil
    @State private var remains: [Int?]? = nil
    @State private var trendings: [String]? = nil
+   @State private var saved = Set<UUID>()
    @State private var indexes: [Int]? = nil
-   @State private var contents: [(name: String?, text: String?, image: CGImage?)]? = nil
+   @State private var contents: [(name: String?, text: String?, image: CGImage?, voice: UUID?)]? = nil
    
    var body: some View {
       NavigationStack {
@@ -6332,8 +6733,14 @@ struct Activity: View {
                   }
                }
                .transition(.opacity)
-               .task {
+               .task(id: self.logs.map { log in
+                  [String(log.group), log.id?.uuidString ?? String(), log.reply?.uuidString ?? String(), String(log.voice?.isEmpty == false)]
+               }) {
                   let (stats, mean, variance, achievements, remains, trendings, indexes, contents) = await self.load()
+                  
+                  guard !Task.isCancelled else {
+                     return
+                  }
                   
                   withAnimation {
                      self.stats = stats
@@ -6353,7 +6760,7 @@ struct Activity: View {
       }
    }
    
-   init(accent: UIColor, words: Binding<[Word]>, scores: [String: (String, Double, [String]?, Date)], characters: [(name: String, language: String?, sequences: [Sequence])], logs: Binding<[(id: UUID?, parent: UUID?, from: String?, to: String?, group: Double, raw: String?, content: (text: String?, image: CGImage?), choices: [String]?)]>) {
+   init(accent: UIColor, words: Binding<[Word]>, scores: [String: (String, Double, [String]?, Date)], characters: [(name: String, language: String?, sequences: [Sequence])], logs: Binding<[(id: UUID?, reply: UUID?, parent: UUID?, from: String?, to: String?, group: Double, raw: String?, content: (text: String?, image: CGImage?), choices: [String]?, voice: Data?)]>) {
       self.accent = accent
       self._words = words
       self.scores = scores
@@ -6661,12 +7068,12 @@ struct Activity: View {
                         .listRowBackground(Color(uiColor: .systemBackground))
                         .transition(.opacity.animation(.linear))
                   } else {
-                     ForEach(Array(indexes.reversed().enumerated()), id: \.element) { (_, index) in
+                     ForEach(indexes, id: \.self) { index in
                         if let name = contents[index].name {
                            VStack(alignment: .leading, spacing: 8.0) {
                               HStack(alignment: .center, spacing: 8.0) {
                                  Text(name)
-                                    .foregroundStyle(Color(uiColor: self.accent))
+                                    .foregroundStyle(.primary)
                                     .font(.subheadline)
                                     .fontWeight(.semibold)
                                     .lineLimit(1)
@@ -6677,11 +7084,37 @@ struct Activity: View {
                                        alignment: .center
                                     )
                                     .background(.clear)
-                                    .foregroundStyle(Color(uiColor: self.accent))
+                                    .foregroundStyle(.primary)
                                     .font(
                                        .system(size: 16.0)
                                     )
                                     .bold()
+                                 
+                                 if let id = contents[index].voice {
+                                    let isSaved = self.saved.contains(id)
+                                    
+                                    Spacer(minLength: 0.0)
+                                    Button(action: {
+                                       self.save(id: id)
+                                    }) {
+                                       ZStack {
+                                          Image(systemName: "arrow.down.doc")
+                                             .foregroundStyle(Color(uiColor: self.accent))
+                                             .opacity(isSaved ? 0.0 : 1.0)
+                                          Image(systemName: "checkmark")
+                                             .foregroundStyle(.primary)
+                                             .opacity(isSaved ? 1.0 : 0.0)
+                                       }
+                                       .frame(
+                                          width: 16.0,
+                                          height: 16.0,
+                                          alignment: .center
+                                       )
+                                       .font(.system(size: 16.0))
+                                       .bold()
+                                    }
+                                    .disabled(isSaved)
+                                 }
                               }
                               
                               if let text = contents[index].text {
@@ -6713,7 +7146,7 @@ struct Activity: View {
                               if let text = contents[index].text, let image = contents[index].image {
                                  HStack(alignment: .center, spacing: 8.0) {
                                     Text(text)
-                                       .foregroundStyle(Color(uiColor: self.accent))
+                                       .foregroundStyle(.primary)
                                        .font(.subheadline)
                                        .fontWeight(.semibold)
                                        .lineLimit(1)
@@ -6724,7 +7157,7 @@ struct Activity: View {
                                           alignment: .center
                                        )
                                        .background(.clear)
-                                       .foregroundStyle(Color(uiColor: self.accent))
+                                       .foregroundStyle(.primary)
                                        .font(
                                           .system(size: 16.0)
                                        )
@@ -6741,7 +7174,7 @@ struct Activity: View {
                               } else if let text = contents[index].text {
                                  HStack(alignment: .center, spacing: 8.0) {
                                     Text(text)
-                                       .foregroundStyle(Color(uiColor: self.accent))
+                                       .foregroundStyle(.primary)
                                        .font(.subheadline)
                                        .fontWeight(.semibold)
                                        .lineLimit(1)
@@ -6752,7 +7185,7 @@ struct Activity: View {
                                           alignment: .center
                                        )
                                        .background(.clear)
-                                       .foregroundStyle(Color(uiColor: self.accent))
+                                       .foregroundStyle(.primary)
                                        .font(
                                           .system(size: 16.0)
                                        )
@@ -6775,7 +7208,7 @@ struct Activity: View {
                                           alignment: .center
                                        )
                                        .background(.clear)
-                                       .foregroundStyle(Color(uiColor: self.accent))
+                                       .foregroundStyle(.primary)
                                        .font(
                                           .system(size: 16.0)
                                        )
@@ -6803,6 +7236,7 @@ struct Activity: View {
                         }
                         
                         self.logs.removeAll()
+                        self.saved.removeAll()
                      }) {
                         Text("Reset")
                            .foregroundStyle(.primary)
@@ -6822,11 +7256,13 @@ struct Activity: View {
             }
    }
    
-   private func load() async -> ([Int], Double, Double, [String], [Int?], [(String, Double)], [Int], [(name: String?, text: String?, image: CGImage?)]) {
+   private func load() async -> ([Int], Double, Double, [String], [Int?], [(String, Double)], [Int], [(name: String?, text: String?, image: CGImage?, voice: UUID?)]) {
       let words = self.words
       let characters = self.characters
-      let logs = self.logs
-      
+      let logs = self.logs.map { log in
+         (reply: log.reply, content: (name: log.from, text: log.content.text, image: log.content.image, voice: log.voice?.isEmpty == false ? log.id : nil))
+      }
+
       return await Task.detached {
          let maxDays = 6
          let nowDateComponents = Calendar.current.dateComponents([.calendar, .timeZone, .era, .year, .month, .day], from: Date())
@@ -6838,8 +7274,15 @@ struct Activity: View {
          var remains = [Int?]()
          let epsilon: Double = 1e-6
          var trendings = [(String, Double)]()
-         var indexes = [Int]()
-         var contents = [(name: String?, text: String?, image: CGImage?)]()
+         let starts = logs.indices.filter { index in
+            let reply = logs[index].reply
+
+            return index == logs.startIndex || reply == nil || reply != logs[index - 1].reply
+         }
+         let indexes = zip(starts, starts.dropFirst() + [logs.endIndex]).reversed().flatMap { start, end in
+            start..<end
+         }
+         let contents = logs.map(\.content)
          
          for i in stride(from: -maxDays, through: 0, by: 1) {
             let dateComponents = DateComponents(calendar: nowDateComponents.calendar, timeZone: nowDateComponents.timeZone, era: nowDateComponents.era, year: nowDateComponents.year, month: nowDateComponents.month, day: nowDateComponents.day! + i, hour: 0, minute: 0, second: 0, nanosecond: 0)
@@ -6992,11 +7435,6 @@ struct Activity: View {
             trendings.removeSubrange(10...)
          }
          
-         for (index, log) in logs.enumerated() {
-            indexes.append(index)
-            contents.append((name: log.from, text: log.content.text, image: log.content.image))
-         }
-         
          return (stats, mean, variance, achievements, remains, trendings, indexes, contents)
       }.value
    }
@@ -7059,6 +7497,172 @@ struct Activity: View {
       }
 
       return (try? (FileManager.default.replaceItemAt(url, withItemAt: temporaryURL) ?? url)) != nil
+   }
+   
+   private func save(id: UUID) {
+      guard let log = self.logs.first(where: { $0.id == id }),
+            let wave = log.voice, !wave.isEmpty, let text = log.content.text else {
+         return
+      }
+
+      Task.detached {
+         if self.save(wave, text: text) {
+            await MainActor.run {
+               withAnimation(.linear(duration: 0.5)) {
+                  _ = self.saved.insert(id)
+               }
+            }
+         }
+      }
+   }
+   
+   private nonisolated func save(_ wave: Data, text: String) -> Bool {
+      guard wave.count >= 12, wave[wave.startIndex..<wave.startIndex + 4].elementsEqual("RIFF".utf8), wave[wave.startIndex + 8..<wave.startIndex + 12].elementsEqual("WAVE".utf8), !text.utf8.contains(0) else {
+         return false
+      }
+
+      let length = wave.withUnsafeBytes { Int(UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: 4, as: UInt32.self))) }
+
+      guard length >= 4, length <= wave.count - 8 else {
+         return false
+      }
+
+      let end = wave.startIndex + 8 + length
+      var chunks = [(name: String, range: Range<Int>, data: Range<Int>)]()
+      var offset = wave.startIndex + 12
+
+      while offset < end {
+         guard end - offset >= 8 else {
+            return false
+         }
+
+         let length = wave.withUnsafeBytes { Int(UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: offset + 4 - wave.startIndex, as: UInt32.self))) }
+         let start = offset + 8
+         let next = start + length + length % 2
+
+         guard next <= end else {
+            return false
+         }
+
+         chunks.append((String(decoding: wave[offset..<offset + 4], as: UTF8.self), offset..<next, start..<(start + length)))
+         offset = next
+      }
+
+      guard let format = chunks.first(where: { $0.name == "fmt " }), format.data.count >= 16, let audio = chunks.first(where: { $0.name == "data" }), !audio.data.isEmpty, format.range.lowerBound < audio.range.lowerBound else {
+         return false
+      }
+
+      var comment = Data(text.utf8)
+
+      comment.append(0)
+
+      guard let commentSize = UInt32(exactly: comment.count) else {
+         return false
+      }
+
+      var info = Data("INFO".utf8)
+
+      info.append(contentsOf: "ICMT".utf8)
+      withUnsafeBytes(of: commentSize.littleEndian) { info.append(contentsOf: $0) }
+      info.append(comment)
+
+      if comment.count % 2 != 0 {
+         info.append(0)
+      }
+
+      var cset = Data()
+
+      withUnsafeBytes(of: UInt16(65001).littleEndian) { cset.append(contentsOf: $0) }
+      cset.append(contentsOf: [0, 0, 0, 0, 0, 0])
+
+      var result = Data("RIFF\0\0\0\0WAVE".utf8)
+
+      for part in chunks where part.name != "CSET" && !(part.name == "LIST" && wave[part.data.prefix(4)].elementsEqual("INFO".utf8)) {
+
+         if part.range == audio.range {
+            for (name, payload) in [("CSET", cset), ("LIST", info)] {
+               guard let size = UInt32(exactly: payload.count) else {
+                  return false
+               }
+
+               result.append(contentsOf: name.utf8)
+               withUnsafeBytes(of: size.littleEndian) { result.append(contentsOf: $0) }
+               result.append(payload)
+
+               if payload.count % 2 != 0 {
+                  result.append(0)
+               }
+            }
+         }
+
+         result.append(contentsOf: wave[part.range])
+      }
+
+      guard let size = UInt32(exactly: result.count - 8) else {
+         return false
+      }
+
+      withUnsafeBytes(of: size.littleEndian) { result.replaceSubrange(4..<8, with: $0) }
+
+      let stem = self.encode(SHA256.hash(data: result))
+      let suffix = stem.suffix(16)
+      let directory = URL.documentsDirectory
+      let isNew = {
+         guard let urls = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isRegularFileKey], options: .skipsHiddenFiles) else {
+            return false
+         }
+
+         return !urls.contains { url in
+            let name = url.deletingPathExtension().lastPathComponent
+
+            return url.pathExtension.lowercased() == "wav" && name.uppercased().hasSuffix(suffix) && name.wholeMatch(of: /(?i)[0-9A-HJKMNP-TV-Z]{26}/) != nil && (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+         }
+      }
+
+      guard (try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)) != nil, isNew() else {
+         return false
+      }
+
+      let destination = directory.appending(path: "\(stem).wav", directoryHint: .notDirectory)
+      let temporaryURL = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .notDirectory)
+
+      defer {
+         try? FileManager.default.removeItem(at: temporaryURL)
+      }
+
+      guard (try? result.write(to: temporaryURL)) != nil, isNew() else {
+         return false
+      }
+
+      return (try? FileManager.default.moveItem(at: temporaryURL, to: destination)) != nil
+   }
+   
+   private nonisolated func encode(_ digest: SHA256.Digest) -> String {
+      let alphabet: [Character] = Array("0123456789ABCDEFGHJKMNPQRSTVWXYZ")
+      var time = UInt64(Date().timeIntervalSince1970 * 1000)
+      var timeChars = [Character](repeating: "0", count: 10)
+      var digestChars = [Character]()
+      var bitBuffer = 0
+      var bitCount = 0
+
+      for i in stride(from: 9, through: 0, by: -1) {
+         timeChars[i] = alphabet[Int(time & 0x1F)]
+         time >>= 5
+      }
+
+      digestChars.reserveCapacity(16)
+
+      for byte in digest.prefix(10) {
+         bitBuffer = bitBuffer << 8 | Int(byte)
+         bitCount += 8
+
+         while bitCount >= 5 && digestChars.count < 16 {
+            bitCount -= 5
+            digestChars.append(alphabet[bitBuffer >> bitCount & 0x1F])
+         }
+      }
+
+      return String(timeChars + digestChars)
    }
    
    private nonisolated func mean(data: [Int]) -> Double {
@@ -8174,7 +8778,7 @@ struct Camera: View {
                   dismiss()
                }) {
                   ZStack {
-                     Prompt(active: self.active, input: (self.recognizedText, nil, false, nil, nil, 0, CACurrentMediaTime()), accent: UIColor(white: 1.0, alpha: 1.0), font: UIFont.systemFont(ofSize: round(UIFontDescriptor.preferredFontDescriptor(withTextStyle: .callout).pointSize * 2.0), weight: .semibold))
+                     Prompt(active: self.active, accent: UIColor(white: 1.0, alpha: 1.0), input: (self.recognizedText, nil, false, nil, nil, 0, CACurrentMediaTime()), font: UIFont.systemFont(ofSize: round(UIFontDescriptor.preferredFontDescriptor(withTextStyle: .callout).pointSize * 2.0), weight: .semibold))
                         .frame(
                            height: ceil(UIFont.systemFont(ofSize: UIFontDescriptor.preferredFontDescriptor(withTextStyle: .callout).pointSize * 2.0, weight: .semibold).lineHeight),
                            alignment: .center
@@ -8725,67 +9329,106 @@ struct Capture: UIViewControllerRepresentable {
 struct Library: View {
    let accent: UIColor
    @Environment(\.dismiss) private var dismiss
+   @Environment(\.scenePhase) private var scenePhase
    @State private var isEditing = false
-   @State private var page = 0
-   @State private var position = 1
-   @State private var paths = [String]()
-   @State private var playables = [(Bool, Bool)]()
+   @State private var isDeleting = false
+   @State private var showVoices = false
+   @State private var images = [URL]()
+   @State private var voices = [(url: URL, text: String)]()
+   @State private var selectedImage: URL?
+   @State private var selectedVoice: URL?
+   @State private var visible = Set<URL>()
+   private var selectedIndex: Int? {
+      self.showVoices ? self.voices.firstIndex(where: { $0.url == self.selectedVoice }) : self.images.firstIndex(where: { $0 == self.selectedImage })
+   }
+   private var itemCount: Int { self.showVoices ? self.voices.count : self.images.count }
+   private var position: Int { (self.selectedIndex ?? 0) + 1 }
+   private var canDelete: Bool { self.selectedIndex != nil }
    
    var body: some View {
+      let counterHeight = max(UIFont(name: "DIN2014-Demi", size: round(UIFontDescriptor.preferredFontDescriptor(withTextStyle: .footnote).pointSize))!.lineHeight, 16.0)
+      let isActive = self.scenePhase == .active && !self.isDeleting
+
       NavigationStack {
          ZStack(alignment: .bottom) {
             VStack(spacing: 0.0) {
-               Group {
-                  if self.paths.indices.contains(self.page) && self.paths.count == self.playables.count {
-                     TabView(selection: self.$page) {
-                        ForEach(Array(self.paths.enumerated()), id: \.offset) { (index, path) in
+               ZStack {
+                  if self.showVoices {
+                     Group {
+                        if self.voices.isEmpty {
+                           Color.clear
+                        } else {
+                           TabView(selection: self.$selectedVoice) {
+                              ForEach(self.voices, id: \.url) { voice in
+                                 let visible = self.visible.contains(voice.url)
+
+                                 ZStack {
+                                    ZStack {
+                                       if visible {
+                                          Player(active: isActive && self.selectedVoice == voice.url, accent: self.accent, url: voice.url, text: voice.text)
+                                             .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                             .background(.clear)
+                                       }
+                                    }
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                    .background(Color(uiColor: .systemBackground))
+                                    .clipShape(RoundedRectangle(cornerRadius: 16.0))
+                                    .shadow(color: .black.opacity(0.25), radius: 8.0)
+                                    .opacity(visible ? 1.0 : 0.0)
+                                    .animation(.easeInOut(duration: 0.5), value: visible)
+                                 }
+                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                 .background(.clear)
+                                 .padding(16.0)
+                                 .tag(Optional(voice.url))
+                                 .transition(.opacity.animation(.linear))
+                                 .onAppear {
+                                    self.visible.insert(voice.url)
+                                 }
+                                 .onDisappear {
+                                    self.visible.remove(voice.url)
+                                 }
+                              }
+                           }
+                           .tabViewStyle(.page(indexDisplayMode: .never))
+                        }
+                     }
+                     .transition(.opacity)
+                  } else if !self.images.isEmpty {
+                     TabView(selection: self.$selectedImage) {
+                        ForEach(self.images, id: \.self) { url in
+                           let visible = self.visible.contains(url)
+
                            ZStack {
                               ZStack {
-                                 if self.playables[index].1 {
-                                    Player(path: path, accent: self.accent)
-                                       .frame(
-                                          maxWidth: .infinity,
-                                          maxHeight: .infinity
-                                       )
+                                 if visible {
+                                    Player(active: isActive && self.selectedImage == url, accent: self.accent, url: url)
+                                       .frame(maxWidth: .infinity, maxHeight: .infinity)
                                        .background(.clear)
                                  }
                               }
                               .frame(maxWidth: .infinity, maxHeight: .infinity)
                               .background(Color(uiColor: .systemBackground))
                               .clipShape(RoundedRectangle(cornerRadius: 16.0))
-                              .shadow(color: Color(hue: 0.0, saturation: 0.0, brightness: 0.0, opacity: 0.25), radius: 8.0, x: 0.0, y: 0.0)
-                              .opacity(self.playables[index].0 ? 1.0 : 0.0)
-                              .transaction {
-                                 $0.addAnimationCompletion(criteria: .logicallyComplete) {
-                                    if self.playables.indices.contains(index) && !self.playables[index].0 && self.playables[index].1 {
-                                       self.playables[index] = (false, false)
-                                    }
-                                 }
-                              }
-                              .animation(.easeInOut(duration: 0.5), value: self.playables[index].0)
+                              .shadow(color: .black.opacity(0.25), radius: 8.0)
+                              .opacity(visible ? 1.0 : 0.0)
+                              .animation(.easeInOut(duration: 0.5), value: visible)
                            }
                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                            .background(.clear)
                            .padding(16.0)
-                           .tag(index)
+                           .tag(Optional(url))
                            .transition(.opacity.animation(.linear))
                            .onAppear {
-                              guard self.paths.indices.contains(index) else {
-                                 return
-                              }
-                              
-                              self.playables[index] = (true, true)
+                              self.visible.insert(url)
                            }
                            .onDisappear {
-                              guard self.paths.indices.contains(index) else {
-                                 return
-                              }
-                              
-                              self.playables[index] = (false, false)
+                              self.visible.remove(url)
                            }
                         }
                      }
                      .tabViewStyle(.page(indexDisplayMode: .never))
+                     .transition(.opacity)
                   } else {
                      Color.clear
                   }
@@ -8795,59 +9438,76 @@ struct Library: View {
                   maxHeight: .infinity
                )
                .background(.clear)
+               .animation(.linear(duration: 0.5), value: self.showVoices)
+               .opacity(self.isDeleting ? 0.0 : 1.0)
+               .allowsHitTesting(!self.isDeleting)
                ZStack {
-                  HStack(alignment: .center, spacing: 16.0) {
-                     Text(String(format: "%ld", self.position))
-                        .background(.clear)
-                        .foregroundStyle(.primary)
-                        .font(.custom("DIN2014-Demi", size: round(UIFontDescriptor.preferredFontDescriptor(withTextStyle: .footnote).pointSize)))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .contentTransition(.numericText(value: Double(self.position)))
-                     Text(String(format: "%ld", max(self.paths.count, 1)))
-                        .background(.clear)
-                        .foregroundStyle(.primary)
-                        .font(.custom("DIN2014-Demi", size: round(UIFontDescriptor.preferredFontDescriptor(withTextStyle: .footnote).pointSize)))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .contentTransition(.numericText(value: Double(max(self.paths.count, 1))))
+                  if self.itemCount > 0 {
+                     HStack(alignment: .center, spacing: 16.0) {
+                        Text(String(format: "%ld", self.position))
+                           .background(.clear)
+                           .foregroundStyle(.primary)
+                           .font(.custom("DIN2014-Demi", size: round(UIFontDescriptor.preferredFontDescriptor(withTextStyle: .footnote).pointSize)))
+                           .lineLimit(1)
+                           .truncationMode(.tail)
+                           .contentTransition(.numericText(value: Double(self.position)))
+                        Text(String(format: "%ld", self.itemCount))
+                           .background(.clear)
+                           .foregroundStyle(.primary)
+                           .font(.custom("DIN2014-Demi", size: round(UIFontDescriptor.preferredFontDescriptor(withTextStyle: .footnote).pointSize)))
+                           .lineLimit(1)
+                           .truncationMode(.tail)
+                           .contentTransition(.numericText(value: Double(self.itemCount)))
+                     }
+                     Rectangle()
+                        .fill(.primary)
+                        .frame(
+                           width: 1.0,
+                           height: 16.0
+                        )
                   }
-                  Rectangle()
-                     .fill(.primary)
-                     .frame(
-                        width: 1.0,
-                        height: 16.0
-                     )
                }
                .padding(0.0)
-               .opacity(self.paths.isEmpty ? 0.0 : 1.0)
-               .animation(.linear(duration: 0.5), value: self.paths.isEmpty)
+               .frame(minHeight: counterHeight)
+               .animation(.linear(duration: 0.5), value: self.itemCount)
+               .animation(.default, value: self.position)
             }
-            
             ZStack {
                Button(role: .destructive, action: {
-                  guard self.paths.indices.contains(self.page), self.playables.indices.contains(self.page) else {
+                  let showVoices = self.showVoices
+                  
+                  guard !self.isDeleting, self.canDelete, let url = showVoices ? self.selectedVoice : self.selectedImage else {
                      return
                   }
-                  
-                  let removedPage = self.page
-                  let path = self.paths[removedPage]
-                  let remainingCount = self.paths.count - 1
-                  let nextPage = remainingCount > 0 ? min(removedPage, remainingCount - 1) : 0
-                  
-                  withAnimation {
-                     self.page = nextPage
-                     self.paths.remove(at: removedPage)
-                     self.playables.remove(at: removedPage)
-                     
-                     if self.playables.indices.contains(self.page) {
-                        self.playables[self.page] = (true, true)
-                     }
-                  }
-                  
-                  Task.detached {
-                     if FileManager.default.fileExists(atPath: path) {
-                        try? FileManager.default.removeItem(atPath: path)
+
+                  withAnimation(.linear(duration: 0.5)) {
+                     self.isDeleting = true
+                  } completion: {
+                     Task.detached {
+                        let fileManager = FileManager.default
+                        let removed = (try? fileManager.removeItem(at: url)) != nil || !fileManager.fileExists(atPath: url.path(percentEncoded: false))
+
+                        await MainActor.run {
+                           if removed {
+                              self.visible.remove(url)
+                              
+                              if showVoices, let index = self.voices.firstIndex(where: { $0.url == url }) {
+                                 self.voices.remove(at: index)
+                                 self.selectedVoice = self.voices.isEmpty ? nil : self.voices[min(index, self.voices.count - 1)].url
+                              } else if !showVoices, let index = self.images.firstIndex(of: url) {
+                                 self.images.remove(at: index)
+                                 self.selectedImage = self.images.isEmpty ? nil : self.images[min(index, self.images.count - 1)]
+
+                                 if let selectedImage = self.selectedImage {
+                                    self.visible.insert(selectedImage)
+                                 }
+                              }
+                           }
+
+                           withAnimation(self.itemCount > 0 ? .linear(duration: 0.5) : nil) {
+                              self.isDeleting = false
+                           }
+                        }
                      }
                   }
                }) {
@@ -8873,10 +9533,10 @@ struct Library: View {
                .foregroundStyle(.primary)
                .glassEffect(.regular.interactive(), in: Circle())
             }
-            .offset(y: -max(UIFont(name: "DIN2014-Demi", size: round(UIFontDescriptor.preferredFontDescriptor(withTextStyle: .footnote).pointSize))!.lineHeight, 16.0) - 32.0)
-            .opacity(self.isEditing && self.paths.indices.contains(self.page) ? 1.0 : 0.0)
-            .allowsHitTesting(self.isEditing && self.paths.indices.contains(self.page))
-            .animation(.easeInOut(duration: 0.5), value: self.isEditing && self.paths.indices.contains(self.page))
+            .offset(y: -counterHeight - 32.0)
+            .opacity(self.isEditing && self.canDelete ? 1.0 : 0.0)
+            .allowsHitTesting(self.isEditing && self.canDelete && !self.isDeleting)
+            .animation(.easeInOut(duration: 0.5), value: self.isEditing && self.canDelete)
          }
          .frame(
             maxWidth: .infinity,
@@ -8914,7 +9574,39 @@ struct Library: View {
                }
                .contentShape(Circle())
             }
-            ToolbarItem(placement: .primaryAction) {
+            ToolbarItemGroup(placement: .primaryAction) {
+               Button(action: {
+                  self.showVoices.toggle()
+               }) {
+                  if self.showVoices {
+                     ZStack {
+                        Image(systemName: "photo")
+                           .frame(
+                              alignment: .center
+                           )
+                           .background(.clear)
+                           .foregroundStyle(.primary)
+                           .font(.system(size: 8.0))
+                           .bold()
+                           .transition(.opacity)
+                     }
+                  } else {
+                     ZStack {
+                        Image(systemName: "waveform")
+                           .frame(
+                              alignment: .center
+                           )
+                           .background(.clear)
+                           .foregroundStyle(.primary)
+                           .font(.system(size: 8.0))
+                           .bold()
+                           .transition(.opacity)
+                     }
+                  }
+               }
+               .contentShape(Circle())
+               .animation(.linear(duration: 0.5), value: self.showVoices)
+               .disabled(self.isDeleting)
                Button(action: {
                   withAnimation(.linear(duration: 0.5)) {
                      self.isEditing.toggle()
@@ -8947,85 +9639,176 @@ struct Library: View {
                   }
                }
                .contentShape(Circle())
+               .disabled(self.isDeleting)
             }
          }
          .transition(.opacity)
-         .onChange(of: self.page) {
-            withAnimation {
-               self.position = self.page + 1
-            }
+         .onChange(of: self.showVoices) {
+            self.isEditing = false
          }
          .task {
-            let paths = await self.load()
+            let (images, voices) = await self.load()
             
-            withAnimation {
-               for path in paths {
-                  self.paths.append(path)
-                  self.playables.append((false, false))
-               }
+            guard !Task.isCancelled else {
+               return
+            }
+
+            self.images = images
+            self.voices = voices
+            
+            if !images.contains(where: { $0 == self.selectedImage }) {
+               self.selectedImage = images.first
+            }
+            
+            if !voices.contains(where: { $0.url == self.selectedVoice }) {
+               self.selectedVoice = voices.first?.url
             }
          }
       }
    }
-   
-   private func load() async -> [String] {
+
+   private func load() async -> ([URL], [(url: URL, text: String)]) {
       return await Task.detached {
-         var imagePaths = [String]()
-         
-         if let documentUrl = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first, let urls = try? FileManager.default.contentsOfDirectory(at: documentUrl, includingPropertiesForKeys: [.isDirectoryKey, .nameKey], options: .skipsHiddenFiles) {
-            let regex = /(?i)([0-9A-HJKMNP-TV-Z]{26})(?=\.png$)/
+         let documentUrl = URL.documentsDirectory
+         let urls = (try? FileManager.default.contentsOfDirectory(at: documentUrl, includingPropertiesForKeys: [.isDirectoryKey, .nameKey, .isRegularFileKey], options: .skipsHiddenFiles)) ?? []
+         var images = [URL]()
+         var voices = [(url: URL, text: String)]()
+         let regex = /(?i)[0-9A-HJKMNP-TV-Z]{26}\.(png|wav)$/
+
+         for url in urls {
+            let filename = url.lastPathComponent
             
-            for url in urls {
-               if let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .nameKey]), let isDirectory = values.isDirectory, !isDirectory, let name = values.name, name.firstMatch(of: regex) != nil {
-                  imagePaths.append(documentUrl.appending(path: name, directoryHint: .inferFromPath).path(percentEncoded: false))
+            guard let match = filename.firstMatch(of: regex) else {
+               continue
+            }
+
+            if match.output.1.lowercased() == "png" {
+               if let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .nameKey]), let isDirectory = values.isDirectory, !isDirectory, let name = values.name {
+                  images.append(documentUrl.appending(path: name, directoryHint: .inferFromPath))
                }
+               
+               continue
+            }
+
+            guard match.range == (filename.startIndex..<filename.endIndex), (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true, let wave = try? Data(contentsOf: url, options: .mappedIfSafe) else {
+               continue
+            }
+         
+            guard wave.count >= 12, wave[wave.startIndex..<wave.startIndex + 4].elementsEqual("RIFF".utf8), wave[wave.startIndex + 8..<wave.startIndex + 12].elementsEqual("WAVE".utf8) else {
+               continue
+            }
+         
+            let length = wave.withUnsafeBytes { Int(UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: 4, as: UInt32.self))) }
+
+            guard length >= 4, length <= wave.count - 8 else {
+               continue
+            }
+
+            let end = wave.startIndex + 8 + length
+            var offset = wave.startIndex + 12
+            var fields = [(name: String, data: Range<Int>)]()
+
+            while offset < end {
+               guard end - offset >= 8 else {
+                  break
+               }
+
+               let length = wave.withUnsafeBytes { Int(UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: offset + 4 - wave.startIndex, as: UInt32.self))) }
+               let start = offset + 8
+               let next = start + length + length % 2
+
+               guard next <= end else {
+                  break
+               }
+
+               fields.append((String(decoding: wave[offset..<offset + 4], as: UTF8.self), start..<(start + length)))
+               offset = next
+            }
+
+            guard offset == end, let cset = fields.first(where: { $0.name == "CSET" }), cset.data.count >= 8, wave[cset.data.prefix(2)].elementsEqual([0xe9, 0xfd]) else {
+               continue
+            }
+         
+            for list in fields where list.name == "LIST" && wave[list.data.prefix(4)].elementsEqual("INFO".utf8) {
+               let limit = list.data.upperBound
+               var offset = list.data.lowerBound + 4
+               var comment: Range<Int>?
+
+               while offset < limit {
+                  guard limit - offset >= 8 else {
+                     break
+                  }
+
+                  let length = wave.withUnsafeBytes { Int(UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: offset + 4 - wave.startIndex, as: UInt32.self))) }
+                  let start = offset + 8
+                  let next = start + length + length % 2
+
+                  guard next <= limit else {
+                     break
+                  }
+
+                  if comment == nil, wave[offset..<offset + 4].elementsEqual("ICMT".utf8) {
+                     comment = start..<(start + length)
+                  }
+
+                  offset = next
+               }
+
+               guard offset == limit, let comment, let end = wave[comment].firstIndex(of: 0) else {
+                  continue
+               }
+
+               if let text = String(data: wave[comment.lowerBound..<end], encoding: .utf8) {
+                  voices.append((url, text.components(separatedBy: .newlines).joined(separator: String())))
+               }
+               
+               break
             }
          }
+
+         images.sort { $0.lastPathComponent > $1.lastPathComponent }
+         voices.sort { $0.url.lastPathComponent > $1.url.lastPathComponent }
          
-         imagePaths.sort { $0 > $1 }
-         
-         return imagePaths
+         return (images, voices)
       }.value
    }
 }
 
 struct Player: UIViewRepresentable {
-   let path: String
+   let active: Bool
    let accent: UIColor
+   let url: URL
+   var text: String? = nil
    
    func makeUIView(context: Context) -> PlayerView {
-      let playerView = PlayerView(frame: .zero)
+      let playerView = PlayerView(url: self.url)
       
       playerView.change(accent: self.accent.cgColor)
+      playerView.fetch(active: self.active, accent: self.accent, text: self.text)
       
       return playerView
    }
    
    func updateUIView(_ uiView: PlayerView, context: Context) {
       uiView.accentColor = self.accent.cgColor
-      
-      if context.coordinator.path != self.path {
-         context.coordinator.path = self.path
-         
-         Task {
-            await uiView.fetch(path: self.path)
-         }
-      }
+      uiView.fetch(active: self.active, accent: self.accent, text: self.text)
    }
-   
-   func makeCoordinator() -> Coordinator {
-      return Coordinator()
-   }
-   
-   class Coordinator: NSObject {
-      var path: String? = nil
+
+   static func dismantleUIView(_ uiView: PlayerView, coordinator: Void) {
+      uiView.unload()
    }
    
    class PlayerView: UIView {
       private var displayLink: CADisplayLink? = nil
+      private var url: URL?
+      private var isActive = false
       private var isReloading = false
       private var isLoading = false
-      private var isFetched = false
+      private var isFetched = false {
+         didSet {
+            self.promptView?.isHidden = !self.isFetched
+         }
+      }
       private var revealStep: Double = -1.0
       private var loadingStep: Double = -1.0
       private var fetchedFrames: [(image: CGImage?, delay: Double)]? = nil
@@ -9034,6 +9817,10 @@ struct Player: UIViewRepresentable {
       private var currentTime: Double? = nil
       private var loadingLayer: CALayer? = nil
       private var blindLayer: CALayer? = nil
+      private var promptView: PromptView?
+      private var text: String?
+      private var audioPlayer: AVAudioPlayer?
+      private var playbackRequested: Bool?
       private let backgroundPattern = UIImage(named: "Stripes")!
       var accentColor: CGColor? {
          get {
@@ -9044,8 +9831,9 @@ struct Player: UIViewRepresentable {
          }
       }
       
-      override init(frame: CGRect) {
-         super.init(frame: frame)
+      init(url: URL) {
+         self.url = url
+         super.init(frame: .zero)
          
          let loadingLayer = CALayer()
          let blindLayer = CALayer()
@@ -9058,17 +9846,15 @@ struct Player: UIViewRepresentable {
          var red: CGFloat = 0
          var green: CGFloat = 0
          var blue: CGFloat = 0
+         let length = max(self.bounds.size.width, self.bounds.size.height)
          
          UIColor(named: "AccentColor")!.getRed(&red, green: &green, blue: &blue, alpha: nil)
          
          blindLayer.backgroundColor = CGColor(colorSpace: CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB(), components: [red, green, blue, 1.0])!
          blindLayer.contentsGravity = .resizeAspect
          blindLayer.masksToBounds = true
-         
-         let length = max(self.bounds.size.width, self.bounds.size.height)
-         
          blindLayer.frame = CGRect(x: 0.0, y: 0.0, width: length, height: length)
-         loadingLayer.frame = CGRect(x: 0.0, y: 0.0, width: length + self.backgroundPattern.size.width, height: length)
+         loadingLayer.frame = CGRect(x: 0.0, y: 0.0, width: length, height: length + self.backgroundPattern.size.height)
          
          blindLayer.addSublayer(loadingLayer)
          
@@ -9086,134 +9872,255 @@ struct Player: UIViewRepresentable {
       required init?(coder aDecoder: NSCoder) {
          super.init(coder: aDecoder)
       }
+
+      func unload() {
+         self.url = nil
+
+         if self.playbackRequested != nil {
+            self.playbackRequested = false
+         } else if let audioPlayer = self.audioPlayer, audioPlayer.isPlaying {
+            audioPlayer.pause()
+            audioPlayer.currentTime = 0.0
+         }
+
+         self.audioPlayer = nil
+         self.isReloading = false
+         self.isFetched = false
+         self.isLoading = false
+         self.revealStep = -1.0
+         self.loadingStep = 0.0
+
+         CATransaction.begin()
+         CATransaction.setDisableActions(true)
+         
+         self.blindLayer?.frame = .zero
+         self.loadingLayer?.frame = .zero
+         
+         CATransaction.commit()
+      }
       
       func change(accent: CGColor) {
          self.blindColor = accent
          self.blindLayer?.backgroundColor = accent
       }
       
-      func fetch(path: String) async {
-         self.isReloading = true
-         self.isLoading = true
-         self.isFetched = false
-         
-         Task {
-            let length = max(self.bounds.size.width, self.bounds.size.height) * self.traitCollection.displayScale
-            
-            self.fetchedFrames = await Task.detached {
-               var frames = [(image: CGImage?, delay: Double)]()
+      func fetch(active: Bool? = nil, accent: UIColor? = nil, text: String? = nil) {
+         if let active {
+            if self.isActive && !active {
+               if self.playbackRequested != nil {
+                  self.playbackRequested = false
+               } else if let audioPlayer = self.audioPlayer, audioPlayer.isPlaying {
+                  audioPlayer.pause()
+                  audioPlayer.currentTime = 0.0
+               }
+            }
+
+            self.isActive = active
+         }
+
+         if let text, let accent {
+            if self.promptView == nil {
+               let promptView = PromptView(frame: .zero)
                
-               if FileManager.default.fileExists(atPath: path), let file = FileHandle(forReadingAtPath: path) {
-                  defer {
-                     try? file.close()
-                  }
+               promptView.period = 60.0
+               promptView.isUserInteractionEnabled = false
+               promptView.isHidden = !self.isFetched
+               
+               self.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.tapped)))
+               self.addSubview(promptView)
+               self.promptView = promptView
+               self.blindLayer?.zPosition = 1.0
+               self.setNeedsLayout()
+            }
+         
+            if let promptView = self.promptView {
+               if self.text != text || promptView.accent != accent {
+                  self.text = text
                   
-                  if let data = try? file.readToEnd(), let imageSource = CGImageSourceCreateWithData(data as CFData, nil) {
-                     for i in 0..<CGImageSourceGetCount(imageSource) {
-                        if let image = CGImageSourceCreateImageAtIndex(imageSource, i, nil), let properties = CGImageSourceCopyPropertiesAtIndex(imageSource, i, nil) as? [String: Any] {
-                           let width: Double
-                           let height: Double
-                           var resizedImage: CGImage? = nil
-                           var delay = 0.0
-                           
-                           if image.width < image.height {
-                              if length > 0.0 && Double(image.width) > length {
-                                 width = length
-                                 height = floor(length / Double(image.width) * Double(image.height))
-                              } else {
-                                 width = Double(image.width)
-                                 height = Double(image.height)
+                  promptView.accent = accent
+                  promptView.reload(text: text)
+               }
+            
+               promptView.running = self.isActive
+            }
+         }
+
+         guard let url = self.url, let window = self.window, !self.isLoading, !self.isFetched else {
+            return
+         }
+
+         if self.promptView != nil {
+            guard self.isActive || window.windowScene?.activationState == .foregroundActive else {
+               return
+            }
+
+            self.isReloading = true
+            self.isLoading = true
+
+            Task { [weak self] in
+               guard self?.isReloading == true else {
+                  return
+               }
+
+               let audioPlayer = await { @concurrent () async -> sending AVAudioPlayer? in
+                  return try? AVAudioPlayer(contentsOf: url)
+               }()
+               
+               guard self?.isReloading == true else {
+                  return
+               }
+               
+               self?.audioPlayer = audioPlayer
+               self?.isReloading = false
+            }
+         } else {
+            self.isReloading = true
+            self.isLoading = true
+
+            Task { [weak self] in
+               guard self?.isReloading == true, let length = self.map({ view in
+                  max(view.bounds.width, view.bounds.height) * view.traitCollection.displayScale
+               }) else {
+                  return
+               }
+               
+               let frames = await Self.loadFrames(url: url, length: length)
+               
+               guard self?.isReloading == true else {
+                  return
+               }
+               
+               self?.fetchedFrames = frames
+               self?.isReloading = false
+            }
+         }
+      }
+
+      @concurrent
+      private static func loadFrames(url: URL, length: CGFloat) async -> [(image: CGImage?, delay: Double)]? {
+         var frames = [(image: CGImage?, delay: Double)]()
+
+         if let file = try? FileHandle(forReadingFrom: url) {
+            defer {
+               try? file.close()
+            }
+
+            if let data = try? file.readToEnd(), let imageSource = CGImageSourceCreateWithData(data as CFData, nil) {
+               for i in 0..<CGImageSourceGetCount(imageSource) {
+                  if let image = CGImageSourceCreateImageAtIndex(imageSource, i, nil), let properties = CGImageSourceCopyPropertiesAtIndex(imageSource, i, nil) as? [String: Any] {
+                     let width: Double
+                     let height: Double
+                     var resizedImage: CGImage? = nil
+                     var delay = 0.0
+
+                     if image.width < image.height {
+                        if length > 0.0 && Double(image.width) > length {
+                           width = length
+                           height = floor(length / Double(image.width) * Double(image.height))
+                        } else {
+                           width = Double(image.width)
+                           height = Double(image.height)
+                        }
+                     } else if length > 0.0 && Double(image.height) > length {
+                        width = floor(length / Double(image.height) * Double(image.width))
+                        height = length
+                     } else {
+                        width = Double(image.width)
+                        height = Double(image.height)
+                     }
+
+                     let size = CGSize(width: width, height: height)
+                     let rendererFormat = UIGraphicsImageRendererFormat()
+
+                     rendererFormat.opaque = false
+                     rendererFormat.scale = 1.0
+                     rendererFormat.preferredRange = .standard
+
+                     let renderer = UIGraphicsImageRenderer(size: size, format: rendererFormat)
+
+                     resizedImage = renderer.image { rendererContext in
+                        let context = rendererContext.cgContext
+
+                        context.interpolationQuality = .high
+                        context.setAllowsAntialiasing(true)
+                        context.clear(CGRect(x: 0.0, y: 0.0, width: width, height: height))
+                        context.translateBy(x: 0.0, y: height)
+                        context.scaleBy(x: 1.0, y: -1.0)
+                        context.draw(image, in: CGRect(x: 0.0, y: 0.0, width: width, height: height))
+                     }.cgImage
+
+                     for (key, value) in properties {
+                        if key == kCGImagePropertyPNGDictionary as String, let dictionary = value as? [String: Any] {
+                           if let delayTime = dictionary[kCGImagePropertyAPNGUnclampedDelayTime as String] {
+                              if let number = delayTime as? NSNumber {
+                                 let doubleValue = number.doubleValue
+
+                                 if doubleValue <= 0.01 {
+                                    delay = 0.1
+                                 } else {
+                                    delay = doubleValue
+                                 }
                               }
-                           } else if length > 0.0 && Double(image.height) > length {
-                              width = floor(length / Double(image.height) * Double(image.width))
-                              height = length
-                           } else {
-                              width = Double(image.width)
-                              height = Double(image.height)
-                           }
-                           
-                           let size = CGSize(width: width, height: height)
-                           let rendererFormat = UIGraphicsImageRendererFormat()
-                           
-                           rendererFormat.opaque = false
-                           rendererFormat.scale = 1.0
-                           rendererFormat.preferredRange = .standard
-                           
-                           let renderer = UIGraphicsImageRenderer(size: size, format: rendererFormat)
-                           
-                           resizedImage = renderer.image { rendererContext in
-                              let context = rendererContext.cgContext
-                              
-                              context.interpolationQuality = .high
-                              context.setAllowsAntialiasing(true)
-                              context.clear(CGRect(x: 0.0, y: 0.0, width: width, height: height))
-                              context.translateBy(x: 0.0, y: height)
-                              context.scaleBy(x: 1.0, y: -1.0)
-                              context.draw(image, in: CGRect(x: 0.0, y: 0.0, width: width, height: height))
-                           }.cgImage
-                           
-                           for (key, value) in properties {
-                              if key == kCGImagePropertyPNGDictionary as String, let dictionary = value as? [String: Any] {
-                                 if let delayTime = dictionary[kCGImagePropertyAPNGUnclampedDelayTime as String] {
-                                    if let number = delayTime as? NSNumber {
-                                       let doubleValue = number.doubleValue
-                                       
-                                       if doubleValue <= 0.01 {
-                                          delay = 0.1
-                                       } else {
-                                          delay = doubleValue
-                                       }
-                                    }
-                                 } else if let delayTime = dictionary[kCGImagePropertyAPNGDelayTime as String] {
-                                    if let number = delayTime as? NSNumber {
-                                       let doubleValue = number.doubleValue
-                                       
-                                       if doubleValue <= 0.01 {
-                                          delay = 0.1
-                                       } else {
-                                          delay = doubleValue
-                                       }
-                                    }
+                           } else if let delayTime = dictionary[kCGImagePropertyAPNGDelayTime as String] {
+                              if let number = delayTime as? NSNumber {
+                                 let doubleValue = number.doubleValue
+
+                                 if doubleValue <= 0.01 {
+                                    delay = 0.1
+                                 } else {
+                                    delay = doubleValue
                                  }
                               }
                            }
-                           
-                           frames.append((image: resizedImage, delay: delay))
                         }
                      }
-                     
-                     for i in stride(from: frames.count - 2, through: 0, by: -1) {
-                        frames.append(frames[i])
-                     }
-                     
-                     return frames
+
+                     frames.append((image: resizedImage, delay: delay))
                   }
                }
-               
-               return nil
-            }.value
-            
-            self.isReloading = false
+
+               for i in stride(from: frames.count - 2, through: 0, by: -1) {
+                  frames.append(frames[i])
+               }
+
+               return frames.isEmpty ? nil : frames
+            }
          }
+
+         return nil
       }
-      
+
       override func didMoveToWindow() {
          super.didMoveToWindow()
          
          if self.window == nil {
+            if self.playbackRequested != nil {
+               self.playbackRequested = false
+            } else if let audioPlayer = self.audioPlayer, audioPlayer.isPlaying {
+               audioPlayer.pause()
+               audioPlayer.currentTime = 0.0
+            }
+
             self.displayLink?.invalidate()
             self.displayLink = nil
          } else if self.displayLink == nil {
-            let displayLink = CADisplayLink(target: self, selector: #selector(self.step))
+            let displayLink = CADisplayLink(target: self, selector: #selector(self.step(displayLink:)))
             
             self.displayLink = displayLink
             displayLink.add(to: .current, forMode: .common)
+            self.fetch()
          }
       }
       
       override func layoutSubviews() {
          super.layoutSubviews()
-         
+
+         if let promptView = self.promptView, self.bounds.width > 0.0, self.bounds.height > 0.0, promptView.frame != self.bounds {
+            promptView.frame = self.bounds
+            promptView.font = UIFont.systemFont(ofSize: ceil(self.bounds.height), weight: .bold)
+            promptView.reload(text: self.text)
+         }
+
          guard self.isLoading, let blindLayer = self.blindLayer, let loadingLayer = self.loadingLayer else {
             return
          }
@@ -9231,7 +10138,7 @@ struct Player: UIViewRepresentable {
          CATransaction.setDisableActions(true)
          
          blindLayer.frame = CGRect(x: 0.0, y: -length * sin(revealStep / 2.0 * Double.pi), width: length, height: length)
-         loadingLayer.frame = CGRect(x: -self.backgroundPattern.size.width * loadingStep, y: 0.0, width: length + self.backgroundPattern.size.width, height: length)
+         loadingLayer.frame = CGRect(x: 0.0, y: -self.backgroundPattern.size.height * loadingStep, width: length, height: length + self.backgroundPattern.size.height)
          
          CATransaction.commit()
       }
@@ -9248,16 +10155,14 @@ struct Player: UIViewRepresentable {
                      self.isLoading = false
                      self.revealStep = -1.0
                      self.loadingStep = 0.0
+
+                     CATransaction.begin()
+                     CATransaction.setDisableActions(true)
                      
-                     if let blindLayer = self.blindLayer, let loadingLayer = self.loadingLayer {
-                        CATransaction.begin()
-                        CATransaction.setDisableActions(true)
-                        
-                        blindLayer.frame = CGRect.zero
-                        loadingLayer.frame = CGRect.zero
-                        
-                        CATransaction.commit()
-                     }
+                     self.blindLayer?.frame = .zero
+                     self.loadingLayer?.frame = .zero
+                     
+                     CATransaction.commit()
                   } else {
                      if let blindLayer = self.blindLayer {
                         let length = max(self.bounds.size.width, self.bounds.size.height)
@@ -9280,7 +10185,7 @@ struct Player: UIViewRepresentable {
                         CATransaction.begin()
                         CATransaction.setDisableActions(true)
                         
-                        loadingLayer.frame = CGRect(x: (loadingLayer.frame.height - loadingLayer.frame.width) * self.loadingStep, y: 0.0, width: loadingLayer.frame.width, height: loadingLayer.frame.height)
+                        loadingLayer.frame = CGRect(x: 0.0, y: -self.backgroundPattern.size.height * self.loadingStep, width: loadingLayer.frame.width, height: loadingLayer.frame.height)
                         
                         CATransaction.commit()
                      }
@@ -9304,18 +10209,12 @@ struct Player: UIViewRepresentable {
                         CATransaction.setDisableActions(true)
                         
                         blindLayer.frame = CGRect(x: 0.0, y: 0.0, width: length, height: length)
-                        loadingLayer.frame = CGRect(x: (loadingLayer.frame.height - loadingLayer.frame.width) * self.loadingStep, y: 0.0, width: loadingLayer.frame.width, height: loadingLayer.frame.height)
+                        loadingLayer.frame = CGRect(x: 0.0, y: -self.backgroundPattern.size.height * self.loadingStep, width: loadingLayer.frame.width, height: loadingLayer.frame.height)
                         
                         CATransaction.commit()
                      }
                      
                      self.revealStep = 0.0
-                     
-                     if !self.isReloading {
-                        self.backgroundFrames = self.fetchedFrames
-                        self.currentTime = nil
-                        self.isFetched = true
-                     }
                   } else {
                      if let blindLayer = self.blindLayer, let loadingLayer = self.loadingLayer {
                         let length = max(self.bounds.size.width, self.bounds.size.height)
@@ -9324,7 +10223,7 @@ struct Player: UIViewRepresentable {
                         CATransaction.setDisableActions(true)
                         
                         blindLayer.frame = CGRect(x: 0.0, y: -length * sin(step / 2.0 * Double.pi), width: length, height: length)
-                        loadingLayer.frame = CGRect(x: (loadingLayer.frame.height - loadingLayer.frame.width) * self.loadingStep, y: 0.0, width: loadingLayer.frame.width, height: loadingLayer.frame.height)
+                        loadingLayer.frame = CGRect(x: 0.0, y: -self.backgroundPattern.size.height * self.loadingStep, width: loadingLayer.frame.width, height: loadingLayer.frame.height)
                         
                         CATransaction.commit()
                      }
@@ -9345,7 +10244,7 @@ struct Player: UIViewRepresentable {
                            CATransaction.setDisableActions(true)
                            
                            blindLayer.frame = CGRect(x: 0.0, y: 0.0, width: length, height: length)
-                           loadingLayer.frame = CGRect(x: 0.0, y: 0.0, width: length + self.backgroundPattern.size.width, height: length)
+                           loadingLayer.frame = CGRect(x: 0.0, y: 0.0, width: length, height: length + self.backgroundPattern.size.height)
                            
                            CATransaction.commit()
                         }
@@ -9363,19 +10262,13 @@ struct Player: UIViewRepresentable {
                            CATransaction.setDisableActions(true)
                            
                            blindLayer.frame = CGRect(x: 0.0, y: 0.0, width: length, height: length)
-                           loadingLayer.frame = CGRect(x: (loadingLayer.frame.height - loadingLayer.frame.width) * self.loadingStep, y: 0.0, width: loadingLayer.frame.width, height: loadingLayer.frame.height)
+                           loadingLayer.frame = CGRect(x: 0.0, y: -self.backgroundPattern.size.height * self.loadingStep, width: loadingLayer.frame.width, height: loadingLayer.frame.height)
                            
                            CATransaction.commit()
                         }
                      }
                      
                      self.revealStep = 0.0
-                     
-                     if !self.isReloading {
-                        self.backgroundFrames = self.fetchedFrames
-                        self.currentTime = nil
-                        self.isFetched = true
-                     }
                   } else {
                      if self.revealStep > -1.0 {
                         if let blindLayer = self.blindLayer {
@@ -9399,7 +10292,7 @@ struct Player: UIViewRepresentable {
                            CATransaction.begin()
                            CATransaction.setDisableActions(true)
                            
-                           loadingLayer.frame = CGRect(x: (loadingLayer.frame.height - loadingLayer.frame.width) * self.loadingStep, y: 0.0, width: loadingLayer.frame.width, height: loadingLayer.frame.height)
+                           loadingLayer.frame = CGRect(x: 0.0, y: -self.backgroundPattern.size.height * self.loadingStep, width: loadingLayer.frame.width, height: loadingLayer.frame.height)
                            
                            CATransaction.commit()
                         }
@@ -9411,7 +10304,7 @@ struct Player: UIViewRepresentable {
                         
                         blindLayer.frame = CGRect(x: 0.0, y: -length * sin(step / 2.0 * Double.pi), width: length, height: length)
                         blindLayer.backgroundColor = self.blindColor
-                        loadingLayer.frame = CGRect(x: 0.0, y: 0.0, width: length + self.backgroundPattern.size.width, height: length)
+                        loadingLayer.frame = CGRect(x: 0.0, y: 0.0, width: length, height: length + self.backgroundPattern.size.height)
                         
                         CATransaction.commit()
                      }
@@ -9419,8 +10312,18 @@ struct Player: UIViewRepresentable {
                      self.revealStep = step
                   }
                }
+
+               if !self.isFetched && !self.isReloading && self.revealStep == 0.0 {
+                  self.backgroundFrames = self.fetchedFrames
+                  self.currentTime = nil
+                  self.isFetched = true
+               }
             }
             
+            guard self.promptView == nil, self.isActive || self.currentTime == nil else {
+               return
+            }
+
             if let frames = self.backgroundFrames {
                var image: CGImage? = nil
                var updateRequired = false
@@ -9487,6 +10390,59 @@ struct Player: UIViewRepresentable {
                CATransaction.commit()
                
                self.currentTime = 0.0
+            }
+         }
+      }
+      
+      @objc private func tapped() {
+         guard self.isFetched, self.isActive, let audioPlayer = self.audioPlayer else {
+            return
+         }
+
+         self.promptView?.reload(text: self.text)
+
+         guard self.playbackRequested == nil else {
+            return
+         }
+
+         if audioPlayer.isPlaying {
+            audioPlayer.pause()
+            audioPlayer.currentTime = 0.0
+         } else {
+            self.playbackRequested = true
+
+            Task { [weak self] in
+               let prepared = await { @concurrent () async -> Bool in
+                  let audioSession = AVAudioSession.sharedInstance()
+
+                  do {
+                     if audioSession.category != .playAndRecord && (audioSession.category != .ambient || audioSession.mode != .default) {
+                        try audioSession.setCategory(.ambient, mode: .default)
+                     }
+
+                     guard try await audioSession.activate() else {
+                        return false
+                     }
+                  } catch {
+                     return false
+                  }
+
+                  audioPlayer.currentTime = 0.0
+
+                  return audioPlayer.prepareToPlay()
+               }()
+
+               guard let self else {
+                  return
+               }
+
+               let play = self.playbackRequested == true
+               
+               self.playbackRequested = nil
+
+               if prepared && play && self.audioPlayer === audioPlayer {
+                  audioPlayer.play()
+               }
             }
          }
       }
@@ -10343,52 +11299,49 @@ struct AskIntent: AppIntent {
    @Parameter(title: "Image", supportedContentTypes: [.image])
    var image: IntentFile?
    
-   @MainActor
    func perform() async throws -> some IntentResult & ReturnsValue<String?> {
       let path = AppStorage(wrappedValue: String(), "path").wrappedValue
-      var content: String? = nil
-      
-      for filename in Script.resolve(directory: path.isEmpty ? Double.random(in: 0..<1) < 0.5 ? "Milch" : "Merku" : path) {
+      let systemPrompt = await Task.detached { () -> String? in
+         guard let filename = Script.resolve(directory: path.isEmpty ? (Double.random(in: 0..<1) < 0.5 ? "Milch" : "Merku") : path).first else {
+            return nil
+         }
+
          let parser = Script.Parser()
          
          parser.excludeSequences = true
          
-         for character in parser.parse(path: filename).0 {
-            if let prompt = character.prompt {
-               var parts: [[String: Any]] = []
-               
-               if let image = self.image {
-                  if let dataURL = (await Task.detached {
-                     var dataURL: String? = nil
-                     
-                     if let imageSource = CGImageSourceCreateWithData(image.data as CFData, nil), let image = CGImageSourceCreateImageAtIndex(imageSource, 0, nil), let resizedImage = self.resize(image: image) {
-                        dataURL = self.convert(image: resizedImage)
-                     }
-                     
-                     return dataURL
-                  }.value) {
-                     if !self.prompt.isEmpty {
-                        parts.append(["type": "text", "text": self.prompt])
-                     }
-                     
-                     parts.append(["type": "image", "image": dataURL])
-                  } else {
-                     return .result(value: nil)
-                  }
-               } else {
-                  parts.append(["type": "text", "text": self.prompt])
-               }
-               
-               content = await self.generate(messages: [["role": "system", "content": prompt], ["role": "user", "content": parts]], temperature: AppStorage(wrappedValue: 1.0, "temperature").wrappedValue)
+         return parser.parse(path: filename).0.first?.prompt
+      }.value
+
+      guard let systemPrompt else {
+         return .result(value: nil)
+      }
+
+      var parts: [[String: Any]] = []
+
+      if let image = self.image {
+         if let dataURL = (await Task.detached {
+            var dataURL: String? = nil
+
+            if let imageSource = CGImageSourceCreateWithData(image.data as CFData, nil), let image = CGImageSourceCreateImageAtIndex(imageSource, 0, nil), let resizedImage = self.resize(image: image) {
+               dataURL = self.convert(image: resizedImage)
             }
-            
-            break
+
+            return dataURL
+         }.value) {
+            if !self.prompt.isEmpty {
+               parts.append(["type": "text", "text": self.prompt])
+            }
+
+            parts.append(["type": "image", "image": dataURL])
+         } else {
+            return .result(value: nil)
          }
-         
-         break
+      } else {
+         parts.append(["type": "text", "text": self.prompt])
       }
       
-      return .result(value: content)
+      return .result(value: await self.generate(messages: [["role": "system", "content": systemPrompt], ["role": "user", "content": parts]], temperature: AppStorage(wrappedValue: 1.0, "temperature").wrappedValue))
    }
    
    private func generate(messages: [[String: Any]], temperature: Double) async -> String? {
