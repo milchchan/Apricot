@@ -1078,18 +1078,14 @@ class WallView: UIView {
                             var characters = [Character]()
                             var randomBuffer = String()
                             
-                            for k in 0..<block.text.count {
-                                let character = block.text[block.text.index(block.text.startIndex, offsetBy: k)]
-                                
+                            for character in block.text {
                                 if !character.isNewline && !character.isWhitespace {
                                     characters.append(character)
                                 }
                             }
                             
                             if !characters.isEmpty {
-                                for k in 0..<block.type.count {
-                                    let character = block.text[block.text.index(block.text.startIndex, offsetBy: k)]
-                                    
+                                for character in block.text.prefix(block.type.count) {
                                     if character.isNewline {
                                         randomBuffer.append(character)
                                     } else {
@@ -1100,7 +1096,7 @@ class WallView: UIView {
                             
                             if randomBuffer.count > block.type.buffer.count {
                                 block.current.removeAll()
-                                block.current.append(String(randomBuffer[randomBuffer.index(randomBuffer.startIndex, offsetBy: 0)..<randomBuffer.index(randomBuffer.startIndex, offsetBy: randomBuffer.count - block.type.buffer.count)]))
+                                block.current.append(contentsOf: randomBuffer.dropLast(block.type.buffer.count))
                                 block.current.append(block.type.buffer)
                             } else if block.current.count != block.type.buffer.count {
                                 block.current.removeAll()
@@ -1166,18 +1162,14 @@ class WallView: UIView {
                             var characters = [Character]()
                             var randomBuffer = String()
                             
-                            for k in 0..<block.text.count {
-                                let character = block.text[block.text.index(block.text.startIndex, offsetBy: k)]
-                                
+                            for character in block.text {
                                 if !character.isNewline && !character.isWhitespace {
                                     characters.append(character)
                                 }
                             }
                             
                             if !characters.isEmpty {
-                                for k in 0..<block.type.count {
-                                    let character = block.text[block.text.index(block.text.startIndex, offsetBy: k)]
-                                    
+                                for character in block.text.prefix(block.type.count) {
                                     if character.isNewline {
                                         randomBuffer.append(character)
                                     } else {
@@ -1189,7 +1181,7 @@ class WallView: UIView {
                             if randomBuffer.count > block.type.buffer.count {
                                 block.current.removeAll()
                                 block.current.append(block.type.buffer)
-                                block.current.append(String(randomBuffer[randomBuffer.index(randomBuffer.startIndex, offsetBy: block.type.buffer.count)..<randomBuffer.index(randomBuffer.startIndex, offsetBy: randomBuffer.count)]))
+                                block.current.append(contentsOf: randomBuffer.dropFirst(block.type.buffer.count))
                             } else if block.current.count != block.type.buffer.count {
                                 block.current.removeAll()
                                 block.current.append(block.type.buffer)
