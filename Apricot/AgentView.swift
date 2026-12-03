@@ -4335,7 +4335,7 @@ class AgentView: UIView, @MainActor CAAnimationDelegate, @MainActor AVAudioPlaye
                                 i += 1
                             }
                             
-                            if !text.isEmpty {
+                            if !text.isEmpty || lines.isEmpty {
                                 var labels = [UILabel]()
                                 
                                 for _ in 0..<breaks.count + 1 {
