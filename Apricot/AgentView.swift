@@ -194,57 +194,22 @@ class AgentView: UIView, @MainActor CAAnimationDelegate, @MainActor AVAudioPlaye
                                     var characterName: String? = nil
                                     var prompt: String? = nil
                                     
-                                    if var tuple = paths[key] {
-                                        if let output = match.output.2 {
-                                            var languageCode = String(output)
-                                            
-                                            for character in parser.parse(path: path).0 {
-                                                if let language = character.language {
-                                                    languageCode = language
-                                                }
-                                                
-                                                characterName = character.name
-                                                prompt = character.prompt
-                                            }
-                                            
-                                            if let characterName {
-                                                tuple.append((url, directory, String(languageCode), characterName, prompt))
-                                            }
+                                    var languageCode = match.output.2.map { String($0) }
+
+                                    for character in parser.parse(path: path).0 {
+                                        if languageCode != nil, let language = character.language {
+                                            languageCode = language
+                                        }
+
+                                        characterName = character.name
+                                        prompt = character.prompt
+                                    }
+
+                                    if let characterName {
+                                        if paths[key] == nil {
+                                            paths[key] = [(url, directory, languageCode, characterName, prompt)]
                                         } else {
-                                            for character in parser.parse(path: path).0 {
-                                                characterName = character.name
-                                                prompt = character.prompt
-                                            }
-                                            
-                                            if let characterName {
-                                                tuple.append((url, directory, nil, characterName, prompt))
-                                            }
-                                        }
-                                        
-                                        paths[key] = tuple
-                                    } else if let output = match.output.2 {
-                                        var languageCode = String(output)
-                                        
-                                        for character in parser.parse(path: path).0 {
-                                            if let language = character.language {
-                                                languageCode = language
-                                            }
-                                            
-                                            characterName = character.name
-                                            prompt = character.prompt
-                                        }
-                                        
-                                        if let characterName {
-                                            paths[key] = [(url, directory, String(languageCode), characterName, prompt)]
-                                        }
-                                    } else {
-                                        for character in parser.parse(path: path).0 {
-                                            characterName = character.name
-                                            prompt = character.prompt
-                                        }
-                                        
-                                        if let characterName {
-                                            paths[key] = [(url, directory, nil, characterName, prompt)]
+                                            paths[key]!.append((url, directory, languageCode, characterName, prompt))
                                         }
                                     }
                                 }
@@ -296,11 +261,10 @@ class AgentView: UIView, @MainActor CAAnimationDelegate, @MainActor AVAudioPlaye
                         }
                         
                         if let characterName {
-                            if var tuple = paths[key] {
-                                tuple.append((path, resouce, languageCode, characterName, prompt))
-                                paths[key] = tuple
-                            } else {
+                            if paths[key] == nil {
                                 paths[key] = [(path, resouce, languageCode, characterName, prompt)]
+                            } else {
+                                paths[key]!.append((path, resouce, languageCode, characterName, prompt))
                             }
                         }
                     } else {
@@ -310,11 +274,10 @@ class AgentView: UIView, @MainActor CAAnimationDelegate, @MainActor AVAudioPlaye
                         }
                         
                         if let characterName {
-                            if var tuple = paths[input] {
-                                tuple.append((path, resouce, nil, characterName, prompt))
-                                paths[input] = tuple
-                            } else {
+                            if paths[input] == nil {
                                 paths[input] = [(path, resouce, nil, characterName, prompt)]
+                            } else {
+                                paths[input]!.append((path, resouce, nil, characterName, prompt))
                             }
                         }
                     }
@@ -516,11 +479,10 @@ class AgentView: UIView, @MainActor CAAnimationDelegate, @MainActor AVAudioPlaye
                         }
                         
                         if let image {
-                            if var value = loadedImages[relativePath] {
-                                value.append((image, upscaling))
-                                loadedImages[relativePath] = value
-                            } else {
+                            if loadedImages[relativePath] == nil {
                                 loadedImages[relativePath] = [(image, upscaling)]
+                            } else {
+                                loadedImages[relativePath]!.append((image, upscaling))
                             }
                         }
                     }
@@ -707,57 +669,22 @@ class AgentView: UIView, @MainActor CAAnimationDelegate, @MainActor AVAudioPlaye
                                                             var characterName: String? = nil
                                                             var prompt: String? = nil
                                                             
-                                                            if var tuple = paths[key] {
-                                                                if let output = match.output.2 {
-                                                                    var languageCode = String(output)
-                                                                    
-                                                                    for character in parser.parse(path: path).0 {
-                                                                        if let language = character.language {
-                                                                            languageCode = language
-                                                                        }
-                                                                        
-                                                                        characterName = character.name
-                                                                        prompt = character.prompt
-                                                                    }
-                                                                    
-                                                                    if let characterName {
-                                                                        tuple.append((url, directory, String(languageCode), characterName, prompt))
-                                                                    }
+                                                            var languageCode = match.output.2.map { String($0) }
+
+                                                            for character in parser.parse(path: path).0 {
+                                                                if languageCode != nil, let language = character.language {
+                                                                    languageCode = language
+                                                                }
+
+                                                                characterName = character.name
+                                                                prompt = character.prompt
+                                                            }
+
+                                                            if let characterName {
+                                                                if paths[key] == nil {
+                                                                    paths[key] = [(url, directory, languageCode, characterName, prompt)]
                                                                 } else {
-                                                                    for character in parser.parse(path: path).0 {
-                                                                        characterName = character.name
-                                                                        prompt = character.prompt
-                                                                    }
-                                                                    
-                                                                    if let characterName {
-                                                                        tuple.append((url, directory, nil, characterName, prompt))
-                                                                    }
-                                                                }
-                                                                
-                                                                paths[key] = tuple
-                                                            } else if let output = match.output.2 {
-                                                                var languageCode = String(output)
-                                                                
-                                                                for character in parser.parse(path: path).0 {
-                                                                    if let language = character.language {
-                                                                        languageCode = language
-                                                                    }
-                                                                    
-                                                                    characterName = character.name
-                                                                    prompt = character.prompt
-                                                                }
-                                                                
-                                                                if let characterName {
-                                                                    paths[key] = [(url, directory, String(languageCode), characterName, prompt)]
-                                                                }
-                                                            } else {
-                                                                for character in parser.parse(path: path).0 {
-                                                                    characterName = character.name
-                                                                    prompt = character.prompt
-                                                                }
-                                                                
-                                                                if let characterName {
-                                                                    paths[key] = [(url, directory, nil, characterName, prompt)]
+                                                                    paths[key]!.append((url, directory, languageCode, characterName, prompt))
                                                                 }
                                                             }
                                                         }
@@ -809,11 +736,10 @@ class AgentView: UIView, @MainActor CAAnimationDelegate, @MainActor AVAudioPlaye
                                                 }
                                                 
                                                 if let characterName {
-                                                    if var tuple = paths[key] {
-                                                        tuple.append((path, resouce, languageCode, characterName, prompt))
-                                                        paths[key] = tuple
-                                                    } else {
+                                                    if paths[key] == nil {
                                                         paths[key] = [(path, resouce, languageCode, characterName, prompt)]
+                                                    } else {
+                                                        paths[key]!.append((path, resouce, languageCode, characterName, prompt))
                                                     }
                                                 }
                                             } else {
@@ -823,11 +749,10 @@ class AgentView: UIView, @MainActor CAAnimationDelegate, @MainActor AVAudioPlaye
                                                 }
                                                 
                                                 if let characterName {
-                                                    if var tuple = paths[input] {
-                                                        tuple.append((path, resouce, nil, characterName, prompt))
-                                                        paths[input] = tuple
-                                                    } else {
+                                                    if paths[input] == nil {
                                                         paths[input] = [(path, resouce, nil, characterName, prompt)]
+                                                    } else {
+                                                        paths[input]!.append((path, resouce, nil, characterName, prompt))
                                                     }
                                                 }
                                             }
@@ -1114,11 +1039,10 @@ class AgentView: UIView, @MainActor CAAnimationDelegate, @MainActor AVAudioPlaye
                                                 }
                                                 
                                                 if let image {
-                                                    if var value = loadedImages[relativePath] {
-                                                        value.append((image, upscaling))
-                                                        loadedImages[relativePath] = value
-                                                    } else {
+                                                    if loadedImages[relativePath] == nil {
                                                         loadedImages[relativePath] = [(image, upscaling)]
+                                                    } else {
+                                                        loadedImages[relativePath]!.append((image, upscaling))
                                                     }
                                                 }
                                             }
@@ -1588,10 +1512,11 @@ class AgentView: UIView, @MainActor CAAnimationDelegate, @MainActor AVAudioPlaye
                                             }
                                             
                                             if isVisible && animation.z < 0 {
-                                                var group = cachedAnimations[animation.z] ?? []
-                                                
-                                                group.append(animation.repeats)
-                                                cachedAnimations[animation.z] = group
+                                                if cachedAnimations[animation.z] == nil {
+                                                    cachedAnimations[animation.z] = [animation.repeats]
+                                                } else {
+                                                    cachedAnimations[animation.z]!.append(animation.repeats)
+                                                }
                                             } else {
                                                 tempAnimations2.append(animation)
                                             }
@@ -1755,7 +1680,6 @@ class AgentView: UIView, @MainActor CAAnimationDelegate, @MainActor AVAudioPlaye
                                                     }
                                                     
                                                     if isVisible && animation.z < 0 {
-                                                        var group = cachedAnimations[animation.z] ?? []
                                                         var images = [(url: URL?, x: Double, y: Double, width: Double, height: Double, opacity: Double, delay: Double)]()
                                                         
                                                         for sprite in animation {
@@ -1774,8 +1698,11 @@ class AgentView: UIView, @MainActor CAAnimationDelegate, @MainActor AVAudioPlaye
                                                             images.append((url: url, x: sprite.location.x * scale, y: sprite.location.y * scale, width: sprite.size.width * scale, height: sprite.size.height * scale, opacity: sprite.opacity, delay: sprite.delay))
                                                         }
                                                         
-                                                        group.append((animation.repeats, images))
-                                                        cachedAnimations[animation.z] = group
+                                                        if cachedAnimations[animation.z] == nil {
+                                                            cachedAnimations[animation.z] = [(animation.repeats, images)]
+                                                        } else {
+                                                            cachedAnimations[animation.z]!.append((animation.repeats, images))
+                                                        }
                                                         
                                                         if animation.z < minZIndex {
                                                             minZIndex = animation.z
@@ -3502,11 +3429,10 @@ class AgentView: UIView, @MainActor CAAnimationDelegate, @MainActor AVAudioPlaye
                                             }
                                             
                                             if let image {
-                                                if var value = loadedImages[relativePath] {
-                                                    value.append((image, upscaling))
-                                                    loadedImages[relativePath] = value
-                                                } else {
+                                                if loadedImages[relativePath] == nil {
                                                     loadedImages[relativePath] = [(image, upscaling)]
+                                                } else {
+                                                    loadedImages[relativePath]!.append((image, upscaling))
                                                 }
                                             }
                                         }
@@ -5179,7 +5105,11 @@ class AgentView: UIView, @MainActor CAAnimationDelegate, @MainActor AVAudioPlaye
                     }
                 }
                 
-                sources[baseURL, default: []].formUnion(paths)
+                if sources[baseURL] == nil {
+                    sources[baseURL] = paths
+                } else {
+                    sources[baseURL]!.formUnion(paths)
+                }
             }
             
             self.removeImages(except: Array(sources.keys))
