@@ -1,5 +1,5 @@
 //
-//  Wall.swift
+//  WallView.swift
 //  Apricot
 //
 //  Created by Milch on 2023/01/01.
