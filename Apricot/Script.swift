@@ -79,7 +79,7 @@ final public class Script: NSObject, ObservableObject {
                 }
                 
                 if let data = try? file.readToEnd(), let jsonObject = try? JSONSerialization.jsonObject(with: data), let jsonRoot = jsonObject as? [Any] {
-                    var words = [(name: String, language: String?, date: Date)]()
+                    var words = [(name: String, key: String, language: String?, date: Date)]()
                     let locale = Locale(identifier: "en_US_POSIX")
                     var documents = [[String]]()
                     var timestamps = [Date]()
@@ -103,7 +103,7 @@ final public class Script: NSObject, ObservableObject {
                             }
                             
                             if let name, let date {
-                                words.append((name: name, language: language, date: date))
+                                words.append((name: name, key: name.folding(options: [.caseInsensitive], locale: locale), language: language, date: date))
                             }
                         }
                     }
@@ -111,16 +111,14 @@ final public class Script: NSObject, ObservableObject {
                     for (_, value) in words.reduce(into: [Int64: (words: [String], latest: Date)](), { dictionary, word in
                         let hour = Int64(floor(word.date.timeIntervalSince1970 / 3600.0))
 
-                        if var value = dictionary[hour] {
-                            value.words.append(word.name.folding(options: [.caseInsensitive], locale: locale))
-
-                            if word.date > value.latest {
-                                value.latest = word.date
-                            }
-
-                            dictionary[hour] = value
+                        if dictionary[hour] == nil {
+                            dictionary[hour] = (words: [word.key], latest: word.date)
                         } else {
-                            dictionary[hour] = (words: [word.name.folding(options: [.caseInsensitive], locale: locale)], latest: word.date)
+                            dictionary[hour]!.words.append(word.key)
+
+                            if word.date > dictionary[hour]!.latest {
+                                dictionary[hour]!.latest = word.date
+                            }
                         }
                     }).sorted(by: { $0.key < $1.key }) {
                         documents.append(value.words)
@@ -167,6 +165,8 @@ final public class Script: NSObject, ObservableObject {
                             recents = Array(recents[0..<max(Int(round(Double(documents.count) * 0.1)), 1)])
                         }
                         
+                        let index = Swift.Dictionary(grouping: words, by: { $0.key })
+
                         for item in recents {
                             for (key, value) in item.0 {
                                 if let tuple = self.scores[key] {
@@ -177,8 +177,8 @@ final public class Script: NSObject, ObservableObject {
                                     var isNeutral = false
                                     var latest = Date.distantPast
                                     
-                                    for word in words {
-                                        if word.name.folding(options: [.caseInsensitive], locale: locale) == key {
+                                    if let words = index[key] {
+                                        for word in words {
                                             if let (count, date) = names[word.name] {
                                                 if word.date > date {
                                                     names[word.name] = (count + 1, word.date)
@@ -235,34 +235,20 @@ final public class Script: NSObject, ObservableObject {
                         let key = String(match.output.1)
                         let path = url.path(percentEncoded: false)
                         
-                        if var tuple = paths[key] {
-                            if let output = match.output.2 {
-                                var code = String(output)
-                                
-                                for character in parser.parse(path: path).0 {
-                                    if let language = character.language {
-                                        code = language
-                                    }
-                                }
-                                
-                                tuple.append((path, String(code)))
-                            } else {
-                                tuple.append((path, nil))
-                            }
-                            
-                            paths[key] = tuple
-                        } else if let output = match.output.2 {
-                            var code = String(output)
-                            
+                        var code = match.output.2.map { String($0) }
+
+                        if code != nil {
                             for character in parser.parse(path: path).0 {
                                 if let language = character.language {
                                     code = language
                                 }
                             }
-                            
-                            paths[key] = [(path, String(code))]
+                        }
+
+                        if paths[key] == nil {
+                            paths[key] = [(path, code)]
                         } else {
-                            paths[key] = [(path, nil)]
+                            paths[key]!.append((path, code))
                         }
                     }
                 }
@@ -283,17 +269,15 @@ final public class Script: NSObject, ObservableObject {
                         }
                     }
                     
-                    if var tuple = paths[key] {
-                        tuple.append((path, code))
-                        paths[key] = tuple
-                    } else {
+                    if paths[key] == nil {
                         paths[key] = [(path, code)]
+                    } else {
+                        paths[key]!.append((path, code))
                     }
-                } else if var tuple = paths[input] {
-                    tuple.append((path, nil))
-                    paths[input] = tuple
-                } else {
+                } else if paths[input] == nil {
                     paths[input] = [(path, nil)]
+                } else {
+                    paths[input]!.append((path, nil))
                 }
             }
         }
@@ -451,7 +435,8 @@ final public class Script: NSObject, ObservableObject {
             let words: [(id: Int, name: String, language: String?, date: Date)] = storedWords.0.isEmpty ? storedWords.1.reduce(into: [], { words, word in
                 words.append((id: words.count, name: word.name, language: nil, date: Date(timeIntervalSince1970: Double(word.timestamp))))
             }) : storedWords.0
-            var cache = [Int: (name: String, language: String?, date: Date)]()
+            var cache = [Int: (key: String, date: Date)]()
+            var index = Swift.Dictionary<String, [(name: String, language: String?, date: Date)]>()
             let locale = Locale(identifier: "en_US_POSIX")
             var documents = [[String]]()
             var timestamps = [Date]()
@@ -464,12 +449,20 @@ final public class Script: NSObject, ObservableObject {
             }
             
             for word in words {
+                let key = word.name.folding(options: [.caseInsensitive], locale: locale)
+                
+                if index[key] == nil {
+                    index[key] = [(name: word.name, language: word.language, date: word.date)]
+                } else {
+                    index[key]!.append((name: word.name, language: word.language, date: word.date))
+                }
+
                 if let value = cache[word.id] {
                     if value.date < word.date {
-                        cache[word.id] = (word.name, word.language, word.date)
+                        cache[word.id] = (key, word.date)
                     }
                 } else {
-                    cache[word.id] = (word.name, word.language, word.date)
+                    cache[word.id] = (key, word.date)
                 }
                 
                 
@@ -481,16 +474,14 @@ final public class Script: NSObject, ObservableObject {
             for (_, value) in cache.values.reduce(into: [Int64: (words: [String], latest: Date)](), { dictionary, word in
                 let hour = Int64(floor(word.date.timeIntervalSince1970 / 3600.0))
 
-                if var value = dictionary[hour] {
-                    value.words.append(word.name.folding(options: [.caseInsensitive], locale: locale))
-
-                    if word.date > value.latest {
-                        value.latest = word.date
-                    }
-
-                    dictionary[hour] = value
+                if dictionary[hour] == nil {
+                    dictionary[hour] = (words: [word.key], latest: word.date)
                 } else {
-                    dictionary[hour] = (words: [word.name.folding(options: [.caseInsensitive], locale: locale)], latest: word.date)
+                    dictionary[hour]!.words.append(word.key)
+
+                    if word.date > dictionary[hour]!.latest {
+                        dictionary[hour]!.latest = word.date
+                    }
                 }
             }).sorted(by: { $0.key < $1.key }) {
                 documents.append(value.words)
@@ -547,8 +538,8 @@ final public class Script: NSObject, ObservableObject {
                             var isNeutral = false
                             var latest = Date.distantPast
                             
-                            for word in words {
-                                if word.name.folding(options: [.caseInsensitive], locale: locale) == key {
+                            if let words = index[key] {
+                                for word in words {
                                     if let (count, date) = names[word.name] {
                                         if word.date > date {
                                             names[word.name] = (count + 1, word.date)
@@ -1723,15 +1714,13 @@ final public class Script: NSObject, ObservableObject {
                     await self.outerSemaphore.signal()
                     
                     for j in stride(from: i - 1, through: 0, by: -1) {
-                        if var tuples = data[j] {
-                            tuples.removeFirst()
-                            
-                            if tuples.count > 0 {
-                                data[j] = tuples
-                                
-                                break
-                            } else {
+                        if data[j] != nil {
+                            data[j]!.removeFirst()
+
+                            if data[j]!.isEmpty {
                                 data.removeValue(forKey: j)
+                            } else {
+                                break
                             }
                         }
                     }
@@ -1864,10 +1853,15 @@ final public class Script: NSObject, ObservableObject {
                         
                         for i in 0..<self.characters.count {
                             var sequenceQueue = self.characters[i].sequences
+                            var types = self.characters[i].types
+                            var insets = self.characters[i].insets
                             var order = 0
+                            var nextSequenceIndex = 0
                             
-                            while !sequenceQueue.isEmpty {
-                                let sequence = sequenceQueue.removeFirst()
+                            while nextSequenceIndex < sequenceQueue.count {
+                                let sequence = sequenceQueue[nextSequenceIndex]
+                                
+                                nextSequenceIndex += 1
                                 
                                 for step in sequence {
                                     if case .sequence(let s) = step {
@@ -1875,14 +1869,11 @@ final public class Script: NSObject, ObservableObject {
                                     } else if case .animations(let animations) = step {
                                         for animation in animations {
                                             if let type = animation.type {
-                                                if var tuple = self.characters[i].types[type] {
-                                                    if !tuple.1.contains(animation.z) {
-                                                        tuple.1.insert(animation.z)
-                                                        self.characters[i].types[type] = tuple
-                                                    }
-                                                } else {
-                                                    self.characters[i].types[type] = (order, [animation.z])
+                                                if types[type] == nil {
+                                                    types[type] = (order, [animation.z])
                                                     order += 1
+                                                } else if !types[type]!.1.contains(animation.z) {
+                                                    types[type]!.1.insert(animation.z)
                                                 }
                                             }
                                             
@@ -1891,20 +1882,20 @@ final public class Script: NSObject, ObservableObject {
                                                     let right = sprite.location.x + sprite.size.width
                                                     let bottom = sprite.location.y + sprite.size.height
                                                     
-                                                    if sprite.location.x < self.characters[i].insets.left {
-                                                        self.characters[i].insets.left = sprite.location.x
+                                                    if sprite.location.x < insets.left {
+                                                        insets.left = sprite.location.x
                                                     }
                                                     
-                                                    if right > self.characters[i].insets.right {
-                                                        self.characters[i].insets.right = right
+                                                    if right > insets.right {
+                                                        insets.right = right
                                                     }
                                                     
-                                                    if sprite.location.y < self.characters[i].insets.top {
-                                                        self.characters[i].insets.top = sprite.location.y
+                                                    if sprite.location.y < insets.top {
+                                                        insets.top = sprite.location.y
                                                     }
                                                     
-                                                    if bottom > self.characters[i].insets.bottom {
-                                                        self.characters[i].insets.bottom = bottom
+                                                    if bottom > insets.bottom {
+                                                        insets.bottom = bottom
                                                     }
                                                 }
                                             }
@@ -1913,10 +1904,12 @@ final public class Script: NSObject, ObservableObject {
                                 }
                             }
                             
-                            self.characters[i].insets.left += self.characters[i].location.x
-                            self.characters[i].insets.right += self.characters[i].location.x
-                            self.characters[i].insets.top += self.characters[i].location.y
-                            self.characters[i].insets.bottom += self.characters[i].location.y
+                            insets.left += self.characters[i].location.x
+                            insets.right += self.characters[i].location.x
+                            insets.top += self.characters[i].location.y
+                            insets.bottom += self.characters[i].location.y
+                            self.characters[i].types = types
+                            self.characters[i].insets = insets
                             
                             if let prompt = self.characters[i].prompt {
                                 let p = URL(filePath: path).deletingLastPathComponent().appending(path: prompt, directoryHint: .inferFromPath).path(percentEncoded: false)
@@ -2075,13 +2068,10 @@ final public class Script: NSObject, ObservableObject {
                                                 key = "\(z)"
                                             }
                                             
-                                            if let tuple = caches[key] {
-                                                var sprites = tuple.2
-                                                
-                                                sprites.append(sprite)
-                                                caches[key] = (tuple.0, tuple.1, sprites)
-                                            } else {
+                                            if caches[key] == nil {
                                                 caches[key] = (z, type, [sprite])
+                                            } else {
+                                                caches[key]!.2.append(sprite)
                                             }
                                         }
                                         
@@ -2095,14 +2085,11 @@ final public class Script: NSObject, ObservableObject {
                                             animations.append(animation)
                                             
                                             if let type = value.1 {
-                                                if var tuple = types[type] {
-                                                    if !tuple.1.contains(value.0) {
-                                                        tuple.1.insert(value.0)
-                                                        types[type] = tuple
-                                                    }
-                                                } else {
+                                                if types[type] == nil {
                                                     types[type] = (order, [value.0])
                                                     order += 1
+                                                } else if !types[type]!.1.contains(value.0) {
+                                                    types[type]!.1.insert(value.0)
                                                 }
                                             }
                                             
@@ -2180,7 +2167,7 @@ final public class Script: NSObject, ObservableObject {
         
         public func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?, qualifiedName qName: String?, attributes attributeDict: [String : String] = [:]) {
             if elementName == "character" {
-                if let name = attributeDict["name"], var workingStack = self.workingStack, workingStack.isEmpty {
+                if let name = attributeDict["name"], self.workingStack?.isEmpty == true {
                     var location = CGPoint()
                     var size = CGSize()
                     var scale = 1.0
@@ -2214,23 +2201,15 @@ final public class Script: NSObject, ObservableObject {
                         self.characters.append((id: attributeDict["id"], name: name, location: location, size: size, scale: scale, upscaling: upscaling, language: attributeDict["language"], preview: attributeDict["preview"], prompt: attributeDict["prompt"], sequences: [Sequence](), types: [:], insets: (top: Double.greatestFiniteMagnitude, left: Double.greatestFiniteMagnitude, bottom: -Double.greatestFiniteMagnitude, right: -Double.greatestFiniteMagnitude)))
                         parser.abortParsing()
                     } else {
-                        workingStack.append((id: attributeDict["id"], name: name, location: location, size: size, scale: scale, upscaling: upscaling, language: attributeDict["language"], preview: attributeDict["preview"], prompt: attributeDict["prompt"], sequences: [Sequence]()))
-                        self.workingStack = workingStack
+                        self.workingStack?.append((id: attributeDict["id"], name: name, location: location, size: size, scale: scale, upscaling: upscaling, language: attributeDict["language"], preview: attributeDict["preview"], prompt: attributeDict["prompt"], sequences: [Sequence]()))
                     }
                 }
             } else if elementName == "sequence" {
-                if let name = attributeDict["name"], var workingStack = self.workingStack {
-                    var sequence = Sequence(name: name)
-                    
-                    if let state = attributeDict["state"] {
-                        sequence.state = state
-                    }
-                    
-                    workingStack.append(sequence)
-                    self.workingStack = workingStack
+                if let name = attributeDict["name"], self.workingStack != nil {
+                    self.workingStack?.append(Sequence(name: name, state: attributeDict["state"]))
                 }
             } else if elementName == "message" {
-                if var workingStack = self.workingStack {
+                if self.workingStack != nil {
                     var message = Message()
                     
                     if let speed = attributeDict["speed"] {
@@ -2245,16 +2224,12 @@ final public class Script: NSObject, ObservableObject {
                         message.duration = Double(hours) + Double(minutes) + seconds
                     }
                     
-                    workingStack.append(message)
-                    self.workingStack = workingStack
+                    self.workingStack?.append(message)
                 }
             } else if elementName == "break" || elementName == "br" {
-                if var workingStack = self.workingStack {
-                    workingStack.append("\n")
-                    self.workingStack = workingStack
-                }
+                self.workingStack?.append("\n")
             } else if elementName == "animation" || elementName == "motion" {
-                if var workingStack = self.workingStack {
+                if self.workingStack != nil {
                     var animation = Animation()
                     var iterations: UInt = 1
                     
@@ -2271,11 +2246,10 @@ final public class Script: NSObject, ObservableObject {
                         animation.type = type
                     }
                     
-                    workingStack.append((animation, iterations))
-                    self.workingStack = workingStack
+                    self.workingStack?.append((animation, iterations))
                 }
             } else if elementName == "frame" || elementName == "image" || elementName == "sprite" {
-                if var workingStack = self.workingStack {
+                if self.workingStack != nil {
                     var sprite = Sprite()
                     
                     if let x = attributeDict["x"] {
@@ -2302,25 +2276,24 @@ final public class Script: NSObject, ObservableObject {
                         sprite.delay = Double(delay)!
                     }
                     
-                    workingStack.append(sprite)
-                    self.workingStack = workingStack
+                    self.workingStack?.append(sprite)
                 }
-            } else if elementName == "sound", var workingStack = self.workingStack {
-                workingStack.append(Sound())
-                self.workingStack = workingStack
+            } else if elementName == "sound" {
+                self.workingStack?.append(Sound())
             }
         }
         
         public func parser(_ parser: XMLParser, foundCharacters string: String) {
-            if !string.isEmpty, var workingStack = self.workingStack {
-                workingStack.append(string)
-                self.workingStack = workingStack
+            if !string.isEmpty {
+                self.workingStack?.append(string)
             }
         }
         
         public func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName qName: String?) {
             if elementName == "character" {
                 if var workingStack = self.workingStack {
+                    self.workingStack = nil
+                    
                     while !workingStack.isEmpty {
                         if let character = workingStack.last as? (id: String?, name: String, location: CGPoint, size: CGSize, scale: Double, upscaling: Bool, language: String?, preview: String?, prompt: String?, sequences: [Sequence]) {
                             self.characters.append((id: character.id, name: character.name, location: character.location, size: character.size, scale: character.scale, upscaling: character.upscaling, language: character.language, preview: character.preview, prompt: character.prompt, sequences: character.sequences, types: [:], insets: (top: Double.greatestFiniteMagnitude, left: Double.greatestFiniteMagnitude, bottom: -Double.greatestFiniteMagnitude, right: -Double.greatestFiniteMagnitude)))
@@ -2336,6 +2309,8 @@ final public class Script: NSObject, ObservableObject {
             } else if elementName == "sequence" {
                 if var workingStack = self.workingStack {
                     var stack = [Any]()
+                    
+                    self.workingStack = nil
                     
                     while !workingStack.isEmpty {
                         let obj = workingStack.popLast()!
@@ -2395,6 +2370,8 @@ final public class Script: NSObject, ObservableObject {
                 if var workingStack = self.workingStack {
                     var stack = [Any]()
                     
+                    self.workingStack = nil
+                    
                     while !workingStack.isEmpty {
                         if var message = workingStack.last! as? Message {
                             var text = String()
@@ -2445,6 +2422,8 @@ final public class Script: NSObject, ObservableObject {
                 if var workingStack = self.workingStack {
                     var stack = [Any]()
                     
+                    self.workingStack = nil
+                    
                     while !workingStack.isEmpty {
                         if let tuple = workingStack.last! as? (Animation, UInt) {
                             var animation = tuple.0
@@ -2484,6 +2463,8 @@ final public class Script: NSObject, ObservableObject {
                 if var workingStack = self.workingStack {
                     var stack = [Any]()
                     
+                    self.workingStack = nil
+                    
                     while !workingStack.isEmpty {
                         if var sprite = workingStack.last! as? Sprite {
                             var path = String()
@@ -2514,6 +2495,8 @@ final public class Script: NSObject, ObservableObject {
                 }
             } else if elementName == "sound", var workingStack = self.workingStack {
                 var stack = [Any]()
+                
+                self.workingStack = nil
                 
                 while !workingStack.isEmpty {
                     if var sound = workingStack.last! as? Sound {
@@ -2584,11 +2567,10 @@ final public class Script: NSObject, ObservableObject {
                     }
 
                     for animation in sourceAnimations {
-                        if var animations = cachedAnimations[animation.z] {
-                            animations.append(animation)
-                            cachedAnimations[animation.z] = animations
-                        } else {
+                        if cachedAnimations[animation.z] == nil {
                             cachedAnimations[animation.z] = [animation]
+                        } else {
+                            cachedAnimations[animation.z]!.append(animation)
                         }
                     }
                     
