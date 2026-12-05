@@ -1,5 +1,5 @@
 //
-//  Prompt.swift
+//  PromptView.swift
 //  Apricot
 //
 //  Created by Milch on 2023/01/01.
@@ -11,7 +11,6 @@ import UIKit
 import SwiftUI
 
 class PromptView: UIView {
-    var font: UIFont? = nil
     var isScrambled = false
     var scrambleLetters: Set<Character>? = nil
     private var displayLink: CADisplayLink? = nil
@@ -19,7 +18,7 @@ class PromptView: UIView {
     private var line: String? = nil
     private var isRunning = false
     private var isInvalidated = false
-    private var isReloading = false
+    private var renderedSize: CGSize? = nil
     private var foregroundColor: CGColor? = nil
     private var accentColor: UIColor? = nil
     private var underline: Double? = nil
@@ -39,6 +38,13 @@ class PromptView: UIView {
             self.accentColor = newValue
         }
     }
+    var font: UIFont? = nil {
+        didSet {
+            if oldValue != self.font {
+                self.renderedSize = nil
+            }
+        }
+    }
     var period: TimeInterval = 10.0 {
         didSet {
             guard self.period.isFinite, self.period > 0.0 else {
@@ -56,7 +62,9 @@ class PromptView: UIView {
         self.foregroundColor = CGColor(colorSpace: CGColorSpaceCreateDeviceRGB(), components: self.traitCollection.userInterfaceStyle == .dark ? [1.0, 1.0, 1.0, 1.0] : [0.0, 0.0, 0.0, 1.0])
         self.backgroundColor = .clear
         self.contentMode = .scaleAspectFit
-        self.registerForTraitChanges([UITraitUserInterfaceStyle.self], handler: { (self: Self, previousTraitCollection: UITraitCollection) in
+        self.registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitDisplayScale.self], handler: { (self: Self, previousTraitCollection: UITraitCollection) in
+            self.renderedSize = nil
+
             if previousTraitCollection.userInterfaceStyle != self.traitCollection.userInterfaceStyle {
                 if self.traitCollection.userInterfaceStyle == .dark {
                     self.foregroundColor = CGColor(colorSpace: CGColorSpaceCreateDeviceRGB(), components: [1.0, 1.0, 1.0, 1.0])
@@ -64,7 +72,6 @@ class PromptView: UIView {
                     self.foregroundColor = CGColor(colorSpace: CGColorSpaceCreateDeviceRGB(), components: [0.0, 0.0, 0.0, 1.0])
                 }
                 
-                self.isReloading = true
                 self.isInvalidated = true
             }
         })
@@ -75,7 +82,7 @@ class PromptView: UIView {
     }
     
     func reload(text: String?) {
-        self.isReloading = true
+        self.renderedSize = nil
         self.isInvalidated = true
         self.line = text
     }
@@ -95,7 +102,9 @@ class PromptView: UIView {
     }
 
     @objc private func step(displayLink: CADisplayLink) {
-        if self.bounds.size.width > 0 && self.bounds.size.height > 0 && self.isRunning {
+        let size = self.bounds.size
+        
+        if size.width > 0 && size.height > 0 && self.isRunning {
             let deltaTime = displayLink.targetTimestamp - displayLink.timestamp
             
             if self.isInvalidated {
@@ -121,7 +130,7 @@ class PromptView: UIView {
             }
             
             if self.block.running {
-                var updateRequired = false
+                var updateRequired = self.renderedSize != size
                 
                 if self.block.type.reverse {
                     if self.block.type.count > 0 {
@@ -185,9 +194,10 @@ class PromptView: UIView {
                 }
                 
                 if self.block.text.count == self.block.type.buffer.count {
-                    self.block.current.removeAll()
-                    self.block.current.append(self.block.text)
-                    updateRequired = true
+                    if self.block.current != self.block.text {
+                        self.block.current = self.block.text
+                        updateRequired = true
+                    }
                 } else {
                     var characters: Set<Character>
                     var randomBuffer = String()
@@ -230,7 +240,7 @@ class PromptView: UIView {
                 
                 if let f = self.font, let color1 = self.block.color.0, let color2 = self.block.color.1 {
                     typealias Segment = (text: String, highlight: Bool, framesetter: CTFramesetter?, size: CGSize)
-                    let lineHeight = self.bounds.size.height
+                    let lineHeight = size.height
                     let font = CTFontCreateWithFontDescriptor(f.fontDescriptor as CTFontDescriptor, f.pointSize, nil)
                     let margin = ceil(f.pointSize / 2.0)
                     var current = [Segment]()
@@ -405,31 +415,31 @@ class PromptView: UIView {
                     
                     let translation: Double
 
-                    if maxWidth > self.bounds.size.width {
+                    if maxWidth > size.width {
                         translation = fmod(self.block.elapsed, self.period) / self.period * -(maxWidth + margin)
                         updateRequired = true
                     } else {
                         translation = 0.0
                     }
                     
-                    if updateRequired {
+                    if updateRequired || self.layer.contents == nil {
                         let format = UIGraphicsImageRendererFormat()
-                        
+
                         format.opaque = false
                         format.scale = self.traitCollection.displayScale
                         format.preferredRange = .standard
                         
-                        let renderer = UIGraphicsImageRenderer(size: self.bounds.size, format: format)
+                        let renderer = UIGraphicsImageRenderer(size: size, format: format)
                         let renderedImage = renderer.image { rendererContext in
                             let context = rendererContext.cgContext
                             var offset = 0.0
                             
                             context.interpolationQuality = .high
                             context.setAllowsAntialiasing(true)
-                            context.clear(CGRect(origin: CGPoint.zero, size: self.bounds.size))
-                            context.translateBy(x: 0, y: self.bounds.size.height)
+                            context.clear(CGRect(origin: CGPoint.zero, size: size))
+                            context.translateBy(x: 0, y: size.height)
                             context.scaleBy(x: 1.0, y: -1.0)
-                            context.translateBy(x: self.bounds.size.width / 2.0 - self.block.x, y: 0.0)
+                            context.translateBy(x: size.width / 2.0 - self.block.x, y: 0.0)
                             
                             if let underline = self.underline {
                                 context.setFillColor(color1)
@@ -443,7 +453,7 @@ class PromptView: UIView {
                                 var x = 0.0
                                 
                                 for segment in current {
-                                    if Double(self.bounds.size.width) / 2.0 - self.block.x + translation + offset + x + segment.size.width >= 0 && Double(self.bounds.size.width) / 2.0 - self.block.x + translation + offset + x < self.bounds.size.width {
+                                    if Double(size.width) / 2.0 - self.block.x + translation + offset + x + segment.size.width >= 0 && Double(size.width) / 2.0 - self.block.x + translation + offset + x < size.width {
                                         if segment.highlight {
                                             context.setFillColor(color2)
                                         } else {
@@ -464,12 +474,16 @@ class PromptView: UIView {
                             }
                         }
                         
+                        let image = renderedImage.cgImage
+
                         CATransaction.begin()
                         CATransaction.setDisableActions(true)
-                        
-                        self.layer.contents = renderedImage.cgImage
-                        
+
+                        self.layer.contents = image
+
                         CATransaction.commit()
+
+                        self.renderedSize = image == nil ? nil : size
                     }
                 }
             }
