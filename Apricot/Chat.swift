@@ -4345,14 +4345,11 @@ struct Stage: UIViewRepresentable {
                   continue
                }
                
-               if var set = attributeNamesByStart[attribute.start] {
-                  if !set.contains(name) {
-                     set.insert(name)
-                     attributeNamesByStart[attribute.start] = set
-                     ranges[rangeIndex].attributes.append(name)
-                  }
-               } else {
+               if attributeNamesByStart[attribute.start] == nil {
                   attributeNamesByStart[attribute.start] = [name]
+                  ranges[rangeIndex].attributes.append(name)
+               } else if !attributeNamesByStart[attribute.start]!.contains(name) {
+                  attributeNamesByStart[attribute.start]!.insert(name)
                   ranges[rangeIndex].attributes.append(name)
                }
             }
@@ -9916,14 +9913,14 @@ struct Player: UIViewRepresentable {
             }
          
             if let promptView = self.promptView {
-               if self.text != text || promptView.accent != accent {
+               promptView.running = self.isActive
+               promptView.accent = accent
+               
+               if self.text != text {
                   self.text = text
                   
-                  promptView.accent = accent
                   promptView.reload(text: text)
                }
-            
-               promptView.running = self.isActive
             }
          }
 
@@ -10990,85 +10987,29 @@ struct Settings: View {
                         var characterName: String? = nil
                         var characterPreview: String? = nil
                         
-                        if var tuple = paths[key] {
-                           if let output = match.output.2 {
-                              var languageCode = String(output)
-                              
-                              for character in parser.parse(path: path).0 {
-                                 if let id = character.id {
-                                    characterId = id
-                                 }
-                                 
-                                 if let language = character.language {
-                                    languageCode = language
-                                 }
-                                 
-                                 if let preview = character.preview {
-                                    characterPreview = preview
-                                 }
-                                 
-                                 characterName = character.name
-                              }
-                              
-                              if let characterName {
-                                 tuple.append((url, directory, String(languageCode), characterId, characterName, characterPreview))
-                              }
+                        var languageCode = match.output.2.map { String($0) }
+
+                        for character in parser.parse(path: path).0 {
+                           if let id = character.id {
+                              characterId = id
+                           }
+
+                           if languageCode != nil, let language = character.language {
+                              languageCode = language
+                           }
+
+                           if let preview = character.preview {
+                              characterPreview = preview
+                           }
+
+                           characterName = character.name
+                        }
+
+                        if let characterName {
+                           if paths[key] == nil {
+                              paths[key] = [(url, directory, languageCode, characterId, characterName, characterPreview)]
                            } else {
-                              for character in parser.parse(path: path).0 {
-                                 if let id = character.id {
-                                    characterId = id
-                                 }
-                                 
-                                 if let preview = character.preview {
-                                    characterPreview = preview
-                                 }
-                                 
-                                 characterName = character.name
-                              }
-                              
-                              if let characterName {
-                                 tuple.append((url, directory, nil, characterId, characterName, characterPreview))
-                              }
-                           }
-                           
-                           paths[key] = tuple
-                        } else if let output = match.output.2 {
-                           var languageCode = String(output)
-                           
-                           for character in parser.parse(path: path).0 {
-                              if let id = character.id {
-                                 characterId = id
-                              }
-                              
-                              if let language = character.language {
-                                 languageCode = language
-                              }
-                              
-                              if let preview = character.preview {
-                                 characterPreview = preview
-                              }
-                              
-                              characterName = character.name
-                           }
-                           
-                           if let characterName {
-                              paths[key] = [(url, directory, String(languageCode), characterId, characterName, characterPreview)]
-                           }
-                        } else {
-                           for character in parser.parse(path: path).0 {
-                              if let id = character.id {
-                                 characterId = id
-                              }
-                              
-                              if let preview = character.preview {
-                                 characterPreview = preview
-                              }
-                              
-                              characterName = character.name
-                           }
-                           
-                           if let characterName {
-                              paths[key] = [(url, directory, nil, characterId, characterName, characterPreview)]
+                              paths[key]!.append((url, directory, languageCode, characterId, characterName, characterPreview))
                            }
                         }
                      }
@@ -11168,11 +11109,10 @@ struct Settings: View {
                   }
                   
                   if let characterName {
-                     if var tuple = paths[key] {
-                        tuple.append((path, resouce, languageCode, characterId, characterName, characterPreview))
-                        paths[key] = tuple
-                     } else {
+                     if paths[key] == nil {
                         paths[key] = [(path, resouce, languageCode, characterId, characterName, characterPreview)]
+                     } else {
+                        paths[key]!.append((path, resouce, languageCode, characterId, characterName, characterPreview))
                      }
                   }
                } else {
@@ -11189,11 +11129,10 @@ struct Settings: View {
                   }
                   
                   if let characterName {
-                     if var tuple = paths[input] {
-                        tuple.append((path, resouce, nil, characterId, characterName, characterPreview))
-                        paths[input] = tuple
-                     } else {
+                     if paths[input] == nil {
                         paths[input] = [(path, resouce, nil, characterId, characterName, characterPreview)]
+                     } else {
+                        paths[input]!.append((path, resouce, nil, characterId, characterName, characterPreview))
                      }
                   }
                }
