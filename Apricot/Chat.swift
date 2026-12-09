@@ -566,7 +566,7 @@ struct Chat: View {
                      .presentationDetents([.medium])
                   })
                   .sheet(isPresented: self.$showLibrary, content: {
-                     Library(accent: self.convert(from: self.accent.wrappedValue))
+                     Library(active: self.isActive, accent: self.convert(from: self.accent.wrappedValue))
                         .presentationBackground(.ultraThinMaterial)
                         .presentationDetents([.large])
                   })
@@ -9306,6 +9306,7 @@ struct Capture: UIViewControllerRepresentable {
 }
 
 struct Library: View {
+   let active: Bool
    let accent: UIColor
    @Environment(\.dismiss) private var dismiss
    @Environment(\.scenePhase) private var scenePhase
@@ -9326,7 +9327,6 @@ struct Library: View {
    
    var body: some View {
       let counterHeight = max(UIFont(name: "DIN2014-Demi", size: round(UIFontDescriptor.preferredFontDescriptor(withTextStyle: .footnote).pointSize))!.lineHeight, 16.0)
-      let isActive = self.scenePhase == .active && !self.isDeleting
 
       NavigationStack {
          ZStack(alignment: .bottom) {
@@ -9344,7 +9344,7 @@ struct Library: View {
                                  ZStack {
                                     ZStack {
                                        if visible {
-                                          Player(active: isActive && self.selectedVoice == voice.url, accent: self.accent, url: voice.url, text: voice.text)
+                                          Player(active: self.active && !self.isDeleting && self.selectedVoice == voice.url, accent: self.accent, url: voice.url, text: voice.text)
                                              .frame(maxWidth: .infinity, maxHeight: .infinity)
                                              .background(.clear)
                                        }
@@ -9381,7 +9381,7 @@ struct Library: View {
                            ZStack {
                               ZStack {
                                  if visible {
-                                    Player(active: isActive && self.selectedImage == url, accent: self.accent, url: url)
+                                    Player(active: self.active && !self.isDeleting && self.selectedImage == url, accent: self.accent, url: url)
                                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                                        .background(.clear)
                                  }
