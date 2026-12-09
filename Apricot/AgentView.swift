@@ -1097,49 +1097,11 @@ class AgentView: UIView, @MainActor CAAnimationDelegate, @MainActor AVAudioPlaye
                                     let (image, fades) = characterView.preview(timelines: timelines, images: images, imageScale: imageScale)
                                     
                                     if let image {
-                                        let adjustedScale = self.userScale * self.systemScale
-                                        let imageScale = (character.scale == 0.0 ? 1.0 : character.scale / self.traitCollection.displayScale) * adjustedScale
-                                        let imageSize = CGSize(width: ceil(character.size.width * imageScale), height: ceil(character.size.height * imageScale))
-                                        let format = UIGraphicsImageRendererFormat(for: self.traitCollection)
-                                        
-                                        format.opaque = false
-                                        format.preferredRange = .standard
-                                        format.scale = self.traitCollection.displayScale
-                                        
-                                        let renderer = UIGraphicsImageRenderer(size: imageSize, format: format)
-                                        let renderedImage = renderer.image { rendererContext in
-                                            let context = rendererContext.cgContext
-                                            
-                                            if adjustedScale == floor(adjustedScale) {
-                                                context.interpolationQuality = .none
-                                                context.setAllowsAntialiasing(false)
-                                            } else {
-                                                context.interpolationQuality = .high
-                                                context.setAllowsAntialiasing(true)
-                                            }
-                                            
-                                            context.clear(CGRect(origin: CGPoint.zero, size: imageSize))
-                                            
-                                            if characterView.isMirror {
-                                                context.translateBy(x: imageSize.width, y: imageSize.height)
-                                                context.scaleBy(x: -1.0, y: -1.0)
-                                            } else {
-                                                context.translateBy(x: 0, y: imageSize.height)
-                                                context.scaleBy(x: 1.0, y: -1.0)
-                                            }
-                                            
-                                            context.draw(image, in: CGRect(x: 0.0, y: 0.0, width: imageSize.width, height: imageSize.height))
-                                        }
-                                        
-                                        if let image = renderedImage.cgImage {
-                                            CATransaction.begin()
-                                            CATransaction.setDisableActions(true)
-                                            
-                                            characterView.contentView.layer.contents = image
-                                            
-                                            CATransaction.commit()
-                                        }
-                                        
+                                        CATransaction.begin()
+                                        CATransaction.setDisableActions(true)
+                                        characterView.contentView.layer.sublayers?.first?.contents = image
+                                        CATransaction.commit()
+
                                         for (key, value) in fades {
                                             characterView.fades[key] = value
                                         }
@@ -1262,50 +1224,12 @@ class AgentView: UIView, @MainActor CAAnimationDelegate, @MainActor AVAudioPlaye
                             }
                             
                             let (image, _) = characterView.preview(timelines: characterView.cachedTimelines, images: images, imageScale: imageScale)
-                            
+
                             if let image {
-                                let adjustedScale = scale * self.systemScale
-                                let imageScale = (characterView.scale == 0.0 ? 1.0 : characterView.scale / self.traitCollection.displayScale) * adjustedScale
-                                let imageSize = CGSize(width: ceil(characterView.size.width * imageScale), height: ceil(characterView.size.height * imageScale))
-                                let format = UIGraphicsImageRendererFormat(for: self.traitCollection)
-                                
-                                format.opaque = false
-                                format.preferredRange = .standard
-                                format.scale = self.traitCollection.displayScale
-                                
-                                let renderer = UIGraphicsImageRenderer(size: imageSize, format: format)
-                                let renderedImage = renderer.image { rendererContext in
-                                    let context = rendererContext.cgContext
-                                    
-                                    if adjustedScale == floor(adjustedScale) {
-                                        context.interpolationQuality = .none
-                                        context.setAllowsAntialiasing(false)
-                                    } else {
-                                        context.interpolationQuality = .high
-                                        context.setAllowsAntialiasing(true)
-                                    }
-                                    
-                                    context.clear(CGRect(origin: CGPoint.zero, size: imageSize))
-                                    
-                                    if characterView.isMirror {
-                                        context.translateBy(x: imageSize.width, y: imageSize.height)
-                                        context.scaleBy(x: -1.0, y: -1.0)
-                                    } else {
-                                        context.translateBy(x: 0, y: imageSize.height)
-                                        context.scaleBy(x: 1.0, y: -1.0)
-                                    }
-                                    
-                                    context.draw(image, in: CGRect(x: 0.0, y: 0.0, width: imageSize.width, height: imageSize.height))
-                                }
-                                
-                                if let image = renderedImage.cgImage {
-                                    CATransaction.begin()
-                                    CATransaction.setDisableActions(true)
-                                    
-                                    characterView.contentView.layer.contents = image
-                                    
-                                    CATransaction.commit()
-                                }
+                                CATransaction.begin()
+                                CATransaction.setDisableActions(true)
+                                characterView.contentView.layer.sublayers?.first?.contents = image
+                                CATransaction.commit()
                             }
                         }
                     }
@@ -1909,49 +1833,11 @@ class AgentView: UIView, @MainActor CAAnimationDelegate, @MainActor AVAudioPlaye
                     let (image, fades) = characterView.preview(timelines: characterView.cachedTimelines, images: images, imageScale: imageScale)
                     
                     if let image {
-                        let adjustedScale = self.userScale * self.systemScale
-                        let imageScale = (characterView.scale == 0.0 ? 1.0 : characterView.scale / self.traitCollection.displayScale) * adjustedScale
-                        let imageSize = CGSize(width: ceil(characterView.size.width * imageScale), height: ceil(characterView.size.height * imageScale))
-                        let format = UIGraphicsImageRendererFormat(for: self.traitCollection)
-                        
-                        format.opaque = false
-                        format.preferredRange = .standard
-                        format.scale = self.traitCollection.displayScale
-                        
-                        let renderer = UIGraphicsImageRenderer(size: imageSize, format: format)
-                        let renderedImage = renderer.image { rendererContext in
-                            let context = rendererContext.cgContext
-                            
-                            if adjustedScale == floor(adjustedScale) {
-                                context.interpolationQuality = .none
-                                context.setAllowsAntialiasing(false)
-                            } else {
-                                context.interpolationQuality = .high
-                                context.setAllowsAntialiasing(true)
-                            }
-                            
-                            context.clear(CGRect(origin: CGPoint.zero, size: imageSize))
-                            
-                            if characterView.isMirror {
-                                context.translateBy(x: imageSize.width, y: imageSize.height)
-                                context.scaleBy(x: -1.0, y: -1.0)
-                            } else {
-                                context.translateBy(x: 0, y: imageSize.height)
-                                context.scaleBy(x: 1.0, y: -1.0)
-                            }
-                            
-                            context.draw(image, in: CGRect(x: 0.0, y: 0.0, width: imageSize.width, height: imageSize.height))
-                        }
-                        
-                        if let image = renderedImage.cgImage {
-                            CATransaction.begin()
-                            CATransaction.setDisableActions(true)
-                            
-                            characterView.contentView.layer.contents = image
-                            
-                            CATransaction.commit()
-                        }
-                        
+                        CATransaction.begin()
+                        CATransaction.setDisableActions(true)
+                        characterView.contentView.layer.sublayers?.first?.contents = image
+                        CATransaction.commit()
+
                         for (key, value) in fades {
                             characterView.fades[key] = value
                         }
@@ -2021,49 +1907,11 @@ class AgentView: UIView, @MainActor CAAnimationDelegate, @MainActor AVAudioPlaye
                     let (image, fades) = characterView.preview(timelines: characterView.cachedTimelines, images: images, imageScale: imageScale)
                     
                     if let image {
-                        let adjustedScale = self.userScale * self.systemScale
-                        let imageScale = (characterView.scale == 0.0 ? 1.0 : characterView.scale / self.traitCollection.displayScale) * adjustedScale
-                        let imageSize = CGSize(width: ceil(characterView.size.width * imageScale), height: ceil(characterView.size.height * imageScale))
-                        let format = UIGraphicsImageRendererFormat(for: self.traitCollection)
-                        
-                        format.opaque = false
-                        format.preferredRange = .standard
-                        format.scale = self.traitCollection.displayScale
-                        
-                        let renderer = UIGraphicsImageRenderer(size: imageSize, format: format)
-                        let renderedImage = renderer.image { rendererContext in
-                            let context = rendererContext.cgContext
-                            
-                            if adjustedScale == floor(adjustedScale) {
-                                context.interpolationQuality = .none
-                                context.setAllowsAntialiasing(false)
-                            } else {
-                                context.interpolationQuality = .high
-                                context.setAllowsAntialiasing(true)
-                            }
-                            
-                            context.clear(CGRect(origin: CGPoint.zero, size: imageSize))
-                            
-                            if characterView.isMirror {
-                                context.translateBy(x: imageSize.width, y: imageSize.height)
-                                context.scaleBy(x: -1.0, y: -1.0)
-                            } else {
-                                context.translateBy(x: 0, y: imageSize.height)
-                                context.scaleBy(x: 1.0, y: -1.0)
-                            }
-                            
-                            context.draw(image, in: CGRect(x: 0.0, y: 0.0, width: imageSize.width, height: imageSize.height))
-                        }
-                        
-                        if let image = renderedImage.cgImage {
-                            CATransaction.begin()
-                            CATransaction.setDisableActions(true)
-                            
-                            characterView.contentView.layer.contents = image
-                            
-                            CATransaction.commit()
-                        }
-                        
+                        CATransaction.begin()
+                        CATransaction.setDisableActions(true)
+                        characterView.contentView.layer.sublayers?.first?.contents = image
+                        CATransaction.commit()
+
                         for (key, value) in fades {
                             characterView.fades[key] = value
                         }
@@ -2214,50 +2062,12 @@ class AgentView: UIView, @MainActor CAAnimationDelegate, @MainActor AVAudioPlaye
                         }
                         
                         let (image, _) = characterView.preview(timelines: characterView.cachedTimelines, images: images, imageScale: imageScale)
-                        
+
                         if let image {
-                            let adjustedScale = self.userScale * self.systemScale
-                            let imageScale = (characterView.scale == 0.0 ? 1.0 : characterView.scale / self.traitCollection.displayScale) * adjustedScale
-                            let imageSize = CGSize(width: ceil(characterView.size.width * imageScale), height: ceil(characterView.size.height * imageScale))
-                            let format = UIGraphicsImageRendererFormat(for: self.traitCollection)
-                            
-                            format.opaque = false
-                            format.preferredRange = .standard
-                            format.scale = self.traitCollection.displayScale
-                            
-                            let renderer = UIGraphicsImageRenderer(size: imageSize, format: format)
-                            let renderedImage = renderer.image { rendererContext in
-                                let context = rendererContext.cgContext
-                                
-                                if adjustedScale == floor(adjustedScale) {
-                                    context.interpolationQuality = .none
-                                    context.setAllowsAntialiasing(false)
-                                } else {
-                                    context.interpolationQuality = .high
-                                    context.setAllowsAntialiasing(true)
-                                }
-                                
-                                context.clear(CGRect(origin: CGPoint.zero, size: imageSize))
-                                
-                                if characterView.isMirror {
-                                    context.translateBy(x: imageSize.width, y: imageSize.height)
-                                    context.scaleBy(x: -1.0, y: -1.0)
-                                } else {
-                                    context.translateBy(x: 0, y: imageSize.height)
-                                    context.scaleBy(x: 1.0, y: -1.0)
-                                }
-                                
-                                context.draw(image, in: CGRect(x: 0.0, y: 0.0, width: imageSize.width, height: imageSize.height))
-                            }
-                            
-                            if let image = renderedImage.cgImage {
-                                CATransaction.begin()
-                                CATransaction.setDisableActions(true)
-                                
-                                characterView.contentView.layer.contents = image
-                                
-                                CATransaction.commit()
-                            }
+                            CATransaction.begin()
+                            CATransaction.setDisableActions(true)
+                            characterView.contentView.layer.sublayers?.first?.contents = image
+                            CATransaction.commit()
                         }
                     }
                 }
@@ -2611,7 +2421,7 @@ class AgentView: UIView, @MainActor CAAnimationDelegate, @MainActor AVAudioPlaye
                         
                         if characterView.isInvalidated || redrawRequired {
                             if isFrameRateDropping {
-                                let (image, completed) = characterView.render(timelines: characterView.cachedTimelines, images: characterView.cachedImages.mapValues { $0.0 }, imageScale: 1.0, adjustedScale: self.userScale * self.systemScale, deltaTime: deltaTime)
+                                let (image, completed) = characterView.render(timelines: characterView.cachedTimelines, images: characterView.cachedImages.mapValues { $0.0 }, imageScale: 1.0, deltaTime: deltaTime)
                                 
                                 characterView.isInvalidated = !completed
                                 
@@ -2638,7 +2448,7 @@ class AgentView: UIView, @MainActor CAAnimationDelegate, @MainActor AVAudioPlaye
                                     imageScale = 1.0
                                 }
                                 
-                                let (image, completed) = characterView.render(timelines: characterView.cachedTimelines, images: images, imageScale: imageScale, adjustedScale: self.userScale * self.systemScale, deltaTime: deltaTime)
+                                let (image, completed) = characterView.render(timelines: characterView.cachedTimelines, images: images, imageScale: imageScale, deltaTime: deltaTime)
                                 
                                 characterView.isInvalidated = !completed
                                 
@@ -3957,7 +3767,18 @@ class AgentView: UIView, @MainActor CAAnimationDelegate, @MainActor AVAudioPlaye
         var locationManager: CLLocationManager? = nil
         var isInvalidated = false
         var isLoaded = true
-        var isMirror = false
+        var isMirror = false {
+            didSet {
+                if self.isMirror != oldValue {
+                    CATransaction.begin()
+                    CATransaction.setDisableActions(true)
+                    
+                    self.contentView.layer.sublayers?.first?.setAffineTransform(self.isMirror ? CGAffineTransform(scaleX: -1.0, y: 1.0) : .identity)
+                    
+                    CATransaction.commit()
+                }
+            }
+        }
         var maxLines = 5
         var messageQueue = [(step: Double?, index: Int, lines: [(labels: [UILabel], text: String, breaks: Set<Int>, step: Double?, type: (elapsed: Double, speed: Double, buffer: String, count: Int), current: String)], time: Double, speed: Double, duration: Double, slide: (index: Int, step: Double?), reverse: Bool, attributes: [(start: Int, end: Int)], source: Message)]()
         
@@ -3965,6 +3786,7 @@ class AgentView: UIView, @MainActor CAAnimationDelegate, @MainActor AVAudioPlaye
             super.init(frame: frame)
             
             let wrapView = UIView()
+            let imageLayer = CALayer()
             
             self.delegate = self
             self.backgroundColor = .clear
@@ -3989,11 +3811,14 @@ class AgentView: UIView, @MainActor CAAnimationDelegate, @MainActor AVAudioPlaye
             wrapView.isOpaque = false
             wrapView.isUserInteractionEnabled = true
             wrapView.transform = CGAffineTransformMakeScale(1.0, -1.0)
-            
+
+            imageLayer.contentsGravity = .resize
+
             self.contentView.translatesAutoresizingMaskIntoConstraints = false
             self.contentView.backgroundColor = .clear
             self.contentView.isOpaque = false
             self.contentView.isUserInteractionEnabled = true
+            self.contentView.layer.insertSublayer(imageLayer, at: 0)
             
             wrapView.addSubview(self.contentView)
             self.addSubview(wrapView)
@@ -4027,15 +3852,7 @@ class AgentView: UIView, @MainActor CAAnimationDelegate, @MainActor AVAudioPlaye
             if safeBounds.width > 0.0 && safeBounds.height > 0.0 {
                 let font = UIFont.systemFont(ofSize: UIFontDescriptor.preferredFontDescriptor(withTextStyle: .subheadline).pointSize, weight: .bold)
                 let lineHeight = ceil(font.lineHeight * 1.5)
-                let messageWidth = floor(parentView.calculateCharacterSpacing(
-                    in: safeBounds,
-                    centeredAt: parentView.bounds.midX,
-                    count: (
-                        self.traitCollection.horizontalSizeClass == .compact
-                            && self.traitCollection.verticalSizeClass == .regular
-                            && safeBounds.width < safeBounds.height
-                    ) ? 1 : max(parentView.characterViews.count, 2)
-                ).interval - 32.0)
+                let messageWidth = floor(parentView.calculateCharacterSpacing(in: safeBounds, centeredAt: parentView.bounds.midX, count: (self.traitCollection.horizontalSizeClass == .compact && self.traitCollection.verticalSizeClass == .regular && safeBounds.width < safeBounds.height) ? 1 : max(parentView.characterViews.count, 2)).interval - 32.0)
                 let radius = lineHeight
                 let maxLineWidth = messageWidth - radius * 2.0
                 
@@ -4395,6 +4212,21 @@ class AgentView: UIView, @MainActor CAAnimationDelegate, @MainActor AVAudioPlaye
         override func layoutSubviews() {
             super.layoutSubviews()
             
+            if let imageLayer = self.contentView.layer.sublayers?.first {
+                self.contentView.superview?.layoutIfNeeded()
+
+                let bounds = self.contentView.bounds
+                
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                
+                imageLayer.bounds = CGRect(origin: .zero, size: bounds.size)
+                imageLayer.position = CGPoint(x: bounds.midX, y: bounds.midY)
+                imageLayer.contentsScale = self.contentView.layer.contentsScale
+                
+                CATransaction.commit()
+            }
+
             for subview in self.balloonView!.subviews {
                 if let visualEffectView = subview as? UIVisualEffectView, let maskView = visualEffectView.mask, maskView.frame != self.balloonView!.bounds {
                     maskView.frame = self.balloonView!.bounds
@@ -4664,7 +4496,7 @@ class AgentView: UIView, @MainActor CAAnimationDelegate, @MainActor AVAudioPlaye
         }
         
         @discardableResult
-        func render(timelines: [Timeline], images: [String: CGImage], imageScale: Double, adjustedScale: Double, deltaTime: Double) -> (CGImage?, Bool) {
+        func render(timelines: [Timeline], images: [String: CGImage], imageScale: Double, deltaTime: Double) -> (CGImage?, Bool) {
             var image: CGImage? = nil
             var completed = true
             
@@ -4817,43 +4649,12 @@ class AgentView: UIView, @MainActor CAAnimationDelegate, @MainActor AVAudioPlaye
             }
             
             if let image {
-                let scale = (self.scale == 0.0 ? 1.0 : self.scale / self.traitCollection.displayScale) * adjustedScale
-                let size = CGSize(width: ceil(self.size.width * scale), height: ceil(self.size.height * scale))
-                let format = UIGraphicsImageRendererFormat(for: self.traitCollection)
-                
-                format.opaque = false
-                format.preferredRange = .standard
-                format.scale = self.traitCollection.displayScale
-                
-                let renderer = UIGraphicsImageRenderer(size: size, format: format)
-                let renderedImage = renderer.image { rendererContext in
-                    let context = rendererContext.cgContext
-                    
-                    context.interpolationQuality = .high
-                    context.setAllowsAntialiasing(true)
-                    context.clear(CGRect(origin: CGPoint.zero, size: size))
-                    
-                    if self.isMirror {
-                        context.translateBy(x: size.width, y: size.height)
-                        context.scaleBy(x: -1.0, y: -1.0)
-                    } else {
-                        context.translateBy(x: 0, y: size.height)
-                        context.scaleBy(x: 1.0, y: -1.0)
-                    }
-                    
-                    context.draw(image, in: CGRect(x: 0.0, y: 0.0, width: size.width, height: size.height))
-                }
-                
-                if let image = renderedImage.cgImage {
-                    CATransaction.begin()
-                    CATransaction.setDisableActions(true)
-                    
-                    self.contentView.layer.contents = image
-                    
-                    CATransaction.commit()
-                }
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                self.contentView.layer.sublayers?.first?.contents = image
+                CATransaction.commit()
             }
-            
+
             return (image, completed)
         }
         
@@ -4987,7 +4788,7 @@ class AgentView: UIView, @MainActor CAAnimationDelegate, @MainActor AVAudioPlaye
             }
             
             image = renderedImage.cgImage
-            
+
             return (image, fades)
         }
         
