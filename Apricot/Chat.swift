@@ -7063,7 +7063,7 @@ struct Activity: View {
                                        alignment: .center
                                     )
                                     .background(.clear)
-                                    .foregroundStyle(.primary)
+                                    .foregroundStyle(Color(uiColor: self.accent))
                                     .font(
                                        .system(size: 16.0)
                                     )
@@ -7136,7 +7136,7 @@ struct Activity: View {
                                           alignment: .center
                                        )
                                        .background(.clear)
-                                       .foregroundStyle(.primary)
+                                       .foregroundStyle(Color(uiColor: self.accent))
                                        .font(
                                           .system(size: 16.0)
                                        )
@@ -7164,7 +7164,7 @@ struct Activity: View {
                                           alignment: .center
                                        )
                                        .background(.clear)
-                                       .foregroundStyle(.primary)
+                                       .foregroundStyle(Color(uiColor: self.accent))
                                        .font(
                                           .system(size: 16.0)
                                        )
@@ -7187,7 +7187,7 @@ struct Activity: View {
                                           alignment: .center
                                        )
                                        .background(.clear)
-                                       .foregroundStyle(.primary)
+                                       .foregroundStyle(Color(uiColor: self.accent))
                                        .font(
                                           .system(size: 16.0)
                                        )
