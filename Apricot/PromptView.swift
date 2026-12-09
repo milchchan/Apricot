@@ -14,14 +14,13 @@ class PromptView: UIView {
     var isScrambled = false
     var scrambleLetters: Set<Character>? = nil
     private var displayLink: CADisplayLink? = nil
-    private var block: (running: Bool, time: Double, duration: Double, type: (elapsed: Double, speed: Double, reverse: Bool, buffer: String, count: Int), text: String, attributes: [(start: Int, end: Int)], current: String, color: (CGColor?, CGColor?), x: Double, width: Double, elapsed: Double) = (running: false, time: 0.0, duration: -1.0, type: (elapsed: -1.0, speed: 50.0, reverse: false, buffer: String(), count: 0), text: String(), attributes: [], current: String(), color: (nil, nil), x: 0.0, width: 0.0, elapsed: 0.0)
+    private var block: (running: Bool, time: Double, duration: Double, type: (elapsed: Double, speed: Double, reverse: Bool, buffer: String, count: Int), text: String, attributes: [(start: Int, end: Int)], current: String, color: (CGColor?, CGColor?), x: Double, elapsed: Double) = (running: false, time: 0.0, duration: -1.0, type: (elapsed: -1.0, speed: 50.0, reverse: false, buffer: String(), count: 0), text: String(), attributes: [], current: String(), color: (nil, nil), x: 0.0, elapsed: 0.0)
     private var line: String? = nil
     private var isRunning = false
     private var isInvalidated = false
     private var renderedSize: CGSize? = nil
     private var foregroundColor: CGColor? = nil
     private var accentColor: UIColor? = nil
-    private var underline: Double? = nil
     var running: Bool {
         get {
             return self.isRunning
@@ -381,45 +380,38 @@ class PromptView: UIView {
                         target[j] = segment
                     }
                     
-                    if self.block.x == 0.0 {
-                        self.block.x = width / 2.0
-                    }
-                    
-                    if width / 2.0 > self.block.x {
-                        let speed = self.block.type.reverse ? self.block.type.speed * 2.0 : self.block.type.speed
-                        
-                        self.block.x = min(self.block.x + width / 2.0 * deltaTime * speed, width / 2.0)
-                        updateRequired = true
-                    } else if width / 2.0 < self.block.x {
-                        let speed = self.block.type.reverse ? self.block.type.speed * 2.0 : self.block.type.speed
-                        
-                        self.block.x = max(self.block.x - width / 2.0 * deltaTime * speed, width / 2.0)
-                        updateRequired = true
-                    }
-                    
-                    if self.underline != nil {
-                        let length = width - self.block.width
-                        
-                        if length > 0 {
-                            let speed = self.block.type.reverse ? self.block.type.speed * 2.0 : self.block.type.speed
-                            
-                            self.block.width = min(self.block.width + width * deltaTime * speed, width)
-                            updateRequired = true
-                        } else if length < 0 {
-                            let speed = self.block.type.reverse ? self.block.type.speed * 2.0 : self.block.type.speed
-                            
-                            self.block.width = max(self.block.width - width * deltaTime * speed, width)
-                            updateRequired = true
-                        }
-                    }
-                    
-                    let translation: Double
+                    let viewport = CGRect(origin: .zero, size: size)
+                    let cycleWidth = maxWidth + margin
+                    let targetX = width / 2.0
+                    let firstCopyX: CGFloat
+                    let textOffsetX: CGFloat
+                    let textClip: CGRect
+                    let advanceBounds: CGRect
 
+                    if self.block.x == 0.0 {
+                        self.block.x = targetX
+                    }
+                    
                     if maxWidth > size.width {
-                        translation = fmod(self.block.elapsed, self.period) / self.period * -(maxWidth + margin)
+                        let offset = fmod((size.width / 2.0 - self.block.x) - fmod(self.block.elapsed, self.period) / self.period * cycleWidth, cycleWidth)
+                        
+                        firstCopyX = offset > 0.0 ? offset - cycleWidth : offset
+                        textOffsetX = 0.0
+                        textClip = viewport
+                        advanceBounds = .infinite
                         updateRequired = true
                     } else {
-                        translation = 0.0
+                        if self.block.x != targetX {
+                            let step = targetX * deltaTime * (self.block.type.reverse ? self.block.type.speed * 2.0 : self.block.type.speed)
+
+                            self.block.x = self.block.x < targetX ? min(self.block.x + step, targetX) : max(self.block.x - step, targetX)
+                            updateRequired = true
+                        }
+
+                        firstCopyX = 0.0
+                        textOffsetX = size.width / 2.0 - self.block.x
+                        textClip = CGRect(x: 0, y: 0, width: max(width, maxWidth), height: lineHeight)
+                        advanceBounds = viewport
                     }
                     
                     if updateRequired || self.layer.contents == nil {
@@ -432,48 +424,34 @@ class PromptView: UIView {
                         let renderer = UIGraphicsImageRenderer(size: size, format: format)
                         let renderedImage = renderer.image { rendererContext in
                             let context = rendererContext.cgContext
-                            var offset = 0.0
-                            
+
                             context.interpolationQuality = .high
                             context.setAllowsAntialiasing(true)
-                            context.clear(CGRect(origin: CGPoint.zero, size: size))
+                            context.clear(viewport)
                             context.translateBy(x: 0, y: size.height)
-                            context.scaleBy(x: 1.0, y: -1.0)
-                            context.translateBy(x: size.width / 2.0 - self.block.x, y: 0.0)
-                            
-                            if let underline = self.underline {
-                                context.setFillColor(color1)
-                                context.fill([CGRect(x: 0.0, y: 0.0, width: self.block.width, height: underline)])
+                            context.scaleBy(x: 1, y: -1)
+                            context.translateBy(x: textOffsetX, y: 0)
+                            context.clip(to: textClip)
+
+                            let frames = current.map { segment in
+                                return CTFramesetterCreateFrame(segment.framesetter!, CFRange(), CGPath(rect: CGRect(origin: .zero, size: segment.size), transform: nil), nil)
                             }
-                            
-                            context.clip(to: [CGRect(x: 0.0, y: 0.0, width: max(width, maxWidth), height: lineHeight)])
-                            context.translateBy(x: translation, y: 0.0)
-                            
-                            for _ in 0..<2 {
-                                var x = 0.0
-                                
-                                for segment in current {
-                                    if Double(size.width) / 2.0 - self.block.x + translation + offset + x + segment.size.width >= 0 && Double(size.width) / 2.0 - self.block.x + translation + offset + x < size.width {
-                                        if segment.highlight {
-                                            context.setFillColor(color2)
-                                        } else {
-                                            context.setFillColor(color1)
-                                        }
-                                        
-                                        self.drawText(context: context, location: CGPoint(x: offset + round(x), y: round(lineHeight - (lineHeight - segment.size.height) / 2.0)), frame: CTFramesetterCreateFrame(segment.framesetter!, CFRange(), CGPath(rect: CGRect(origin: CGPoint.zero, size: segment.size), transform: nil), nil))
+
+                            for copy in 0..<2 {
+                                var x = firstCopyX + Double(copy) * cycleWidth
+                                for (segment, frame) in zip(current, frames) {
+                                    let segmentX = textOffsetX + x
+                                    
+                                    if segmentX + segment.size.width >= advanceBounds.minX && segmentX < advanceBounds.maxX {
+                                        context.setFillColor(segment.highlight ? color2 : color1)
+                                        self.drawText(context: context, location: CGPoint(x: x, y: round(lineHeight - (lineHeight - segment.size.height) / 2)), frame: frame)
                                     }
                                     
                                     x += ceil(segment.size.width)
                                 }
-                                
-                                for segment in target {
-                                    offset += ceil(segment.size.width)
-                                }
-                                
-                                offset += margin
                             }
                         }
-                        
+
                         let image = renderedImage.cgImage
 
                         CATransaction.begin()
