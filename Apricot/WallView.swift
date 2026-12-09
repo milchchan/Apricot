@@ -39,7 +39,6 @@ class WallView: UIView {
     private var pickedColor: CGColor? = nil
     private var blindColor: CGColor? = nil
     private var currentTime: Double? = nil
-    private var sourceRect = CGRect.zero
     private var maskLayer: CAShapeLayer? = nil
     private var loadingLayer: CALayer? = nil
     private var blindLayer: CALayer? = nil
@@ -48,7 +47,7 @@ class WallView: UIView {
     private var particles = [(layer: CALayer?, time: Double, delay: Double, duration: Double)]()
     private var requestParticles = 0
     private var fontCache = [String: CTFont]()
-    private var textCache = [String: (CTFramesetter, CGSize, CGPath?)]()
+    private var textCache = [String: (framesetter: CTFramesetter, size: CGSize, bounds: CGRect?, path: CGPath?)]()
     private let backgroundPattern = UIImage(named: "Stripes")!
     var running: Bool {
         get {
@@ -119,7 +118,7 @@ class WallView: UIView {
         self.backgroundLayer = CALayer()
         self.backgroundLayer!.contentsGravity = .resizeAspect
         self.imageLayer = CALayer()
-        self.imageLayer!.contentsGravity = .resizeAspect
+        self.imageLayer!.contentsGravity = .resize
         
         contentView.translatesAutoresizingMaskIntoConstraints = false
         contentView.isUserInteractionEnabled = false
@@ -505,6 +504,7 @@ class WallView: UIView {
                                 
                                 for layer in animation.layers {
                                     if let image = layer.image {
+                                        context.setAlpha(layer.opacity)
                                         context.draw(image, in: CGRect(x: round(layer.x - minX), y: round(maxHeight - layer.y + minY - layer.height), width: floor(layer.width), height: floor(layer.height)))
                                     }
                                 }
@@ -1338,7 +1338,6 @@ class WallView: UIView {
                         if !self.isReloading {
                             self.backgroundFrames = self.fetchedFrames
                             self.currentTime = nil
-                            self.sourceRect = CGRect.zero
                             self.isFetched = true
                             self.tracker.movement.x = 0.0
                             self.tracker.movement.y = 0.0
@@ -1407,7 +1406,6 @@ class WallView: UIView {
                         if !self.isReloading {
                             self.backgroundFrames = self.fetchedFrames
                             self.currentTime = nil
-                            self.sourceRect = CGRect.zero
                             self.isFetched = true
                             self.tracker.movement.x = 0.0
                             self.tracker.movement.y = 0.0
@@ -1464,7 +1462,7 @@ class WallView: UIView {
             }
             
             if let maskLayer = self.maskLayer {
-                typealias Segment = (text: String, framesetter: CTFramesetter?, size: CGSize)
+                typealias Segment = (key: String?, framesetter: CTFramesetter, size: CGSize, advance: CGFloat, bounds: CGRect?, path: CGPath?)
                 let blackColor = CGColor(colorSpace: CGColorSpaceCreateDeviceRGB(), components: [0.0, 0.0, 0.0, 1.0])
                 let lineHeight = self.bounds.size.height / Double(self.blocks.count)
                 let fontSize = ceil(self.blocks.count == 1 ? lineHeight : lineHeight / 1.5)
@@ -1486,241 +1484,250 @@ class WallView: UIView {
                     self.fontCache[fontName] = font
                 }
                 
+                let viewportWidth = self.bounds.width
+                let cachePrefix = "\(fontName)&\(fontSize)&"
+                
                 for (i, block) in self.blocks.enumerated() {
                     if block.running && !block.current.isEmpty {
-                        var current = [Segment]()
-                        var target = [(text: String, size: CGSize)]()
-                        var index = 0
-                        var currentWidth = 0.0
+                        let targetCount = block.text.count
+                        let completed = block.type.buffer.count == targetCount
+                        var targetOffset = 0
+                        var targetStart = block.text.startIndex
                         var targetWidth = 0.0
-                        var offset = 0.0
-                        
-                        while index < block.current.count {
-                            if let attribute = block.attributes.first(where: { index >= $0.start && index < $0.end }) {
-                                if attribute.end <= block.current.count {
-                                    current.append((text: String(block.current[block.current.index(block.current.startIndex, offsetBy: index)..<block.current.index(block.current.startIndex, offsetBy: attribute.end)]), framesetter: nil, size: CGSize.zero))
-                                    index = attribute.end
-                                } else {
-                                    current.append((text: String(block.current[block.current.index(block.current.startIndex, offsetBy: index)..<block.current.index(block.current.startIndex, offsetBy: block.current.count)]), framesetter: nil, size: CGSize.zero))
-                                    
-                                    break
-                                }
+                        var segments = [Segment]()
+
+                        while targetOffset < targetCount {
+                            var end = targetCount
+
+                            if let attribute = block.attributes.first(where: { targetOffset >= $0.start && targetOffset < $0.end }) {
+                                end = min(attribute.end, targetCount)
                             } else {
-                                var minimum: (start: Int?, distance: Int) = (start: nil, distance: Int.max)
-                                
-                                for attribute in block.attributes {
-                                    let distance = attribute.start - index
-                                    
-                                    if distance >= 0 && distance < minimum.distance {
-                                        minimum.distance = distance
-                                        minimum.start = attribute.start
-                                    }
-                                }
-                                
-                                if let start = minimum.start {
-                                    if start <= block.current.count {
-                                        current.append((text: String(block.current[block.current.index(block.current.startIndex, offsetBy: index)..<block.current.index(block.current.startIndex, offsetBy: start)]), framesetter: nil, size: CGSize.zero))
-                                        index = start
-                                    } else {
-                                        current.append((text: String(block.current[block.current.index(block.current.startIndex, offsetBy: index)..<block.current.index(block.current.startIndex, offsetBy: block.current.count)]), framesetter: nil, size: CGSize.zero))
-                                        
-                                        break
-                                    }
-                                } else {
-                                    current.append((text: String(block.current[block.current.index(block.current.startIndex, offsetBy: index)..<block.current.index(block.current.startIndex, offsetBy: block.current.count)]), framesetter: nil, size: CGSize.zero))
-                                    
-                                    break
+                                for attribute in block.attributes where attribute.start > targetOffset && attribute.start < end {
+                                    end = attribute.start
                                 }
                             }
-                        }
-                        
-                        for j in 0..<current.count {
-                            var segment = current[j]
-                            let key = "\(fontName)&\(fontSize)&\(segment.text)"
-                            var frameSize: CGSize
-                            
-                            if let value = self.textCache[key] {
-                                segment.framesetter = value.0
-                                frameSize = value.1
+
+                            let boundary = block.text.index(targetStart, offsetBy: end - targetOffset)
+                            let text = String(block.text[targetStart..<boundary])
+                            let key = cachePrefix + text
+                            let cached = self.textCache[key]
+                            let framesetter: CTFramesetter
+                            var size: CGSize
+
+                            targetStart = boundary
+                            targetOffset = end
+
+                            if let cached {
+                                framesetter = cached.framesetter
+                                size = cached.size
                             } else {
-                                let framesetter = self.createFramesetter(font: font, color: blackColor!, text: segment.text)
                                 var spaces = 0
                                 
-                                segment.framesetter = framesetter
-                                frameSize = CTFramesetterSuggestFrameSizeWithConstraints(framesetter, CFRange(), nil, CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude), nil)
+                                framesetter = self.createFramesetter(font: font, color: blackColor!, text: text)
+                                size = CTFramesetterSuggestFrameSizeWithConstraints(framesetter, CFRange(), nil, CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude), nil)
                                 
-                                for char in segment.text.reversed() {
-                                    if char.isWhitespace {
-                                        spaces += 1
-                                    } else {
+                                for character in text.reversed() {
+                                    if !character.isWhitespace {
                                         break
                                     }
+
+                                    spaces += 1
                                 }
-                                
+
                                 if spaces > 0 {
-                                    var spaceCharacter: UniChar = 0x0020
+                                    var character: UniChar = 0x0020
                                     var glyph: CGGlyph = 0
-                                    
-                                    if CTFontGetGlyphsForCharacters(font, &spaceCharacter, &glyph, 1) {
+
+                                    if CTFontGetGlyphsForCharacters(font, &character, &glyph, 1) {
                                         var advance = CGSize()
-                                        
+
                                         CTFontGetAdvancesForGlyphs(font, .horizontal, &glyph, &advance, 1)
-                                        
-                                        frameSize.width += advance.width * Double(spaces)
+
+                                        size.width += advance.width * Double(spaces)
                                     }
                                 }
+
+                                self.textCache[key] = (framesetter, size, nil, nil)
                             }
-                            
-                            currentWidth += ceil(frameSize.width)
-                            segment.size = frameSize
-                            current[j] = segment
+
+                            let advance = ceil(size.width)
+
+                            targetWidth += advance
+
+                            if completed {
+                                segments.append((key, framesetter, size, advance, cached?.bounds, cached?.path))
+                            }
                         }
-                        
-                        index = 0
-                        
-                        while index < block.text.count {
-                            if let attribute = block.attributes.first(where: { index >= $0.start && index < $0.end }) {
-                                target.append((text: String(block.text[block.text.index(block.text.startIndex, offsetBy: index)..<block.text.index(block.text.startIndex, offsetBy: attribute.end)]), size: CGSize.zero))
-                                index = attribute.end
-                            } else {
-                                var minimum: (start: Int?, distance: Int) = (start: nil, distance: Int.max)
-                                
-                                for attribute in block.attributes {
-                                    let distance = attribute.start - index
-                                    
-                                    if distance >= 0 && distance < minimum.distance {
-                                        minimum.distance = distance
-                                        minimum.start = attribute.start
-                                    }
-                                }
-                                
-                                if let start = minimum.start {
-                                    target.append((text: String(block.text[block.text.index(block.text.startIndex, offsetBy: index)..<block.text.index(block.text.startIndex, offsetBy: start)]), size: CGSize.zero))
-                                    index = start
+
+                        if !completed {
+                            let count = block.current.count
+                            var offset = 0
+                            var start = block.current.startIndex
+
+                            while offset < count {
+                                var end = count
+
+                                if let attribute = block.attributes.first(where: { offset >= $0.start && offset < $0.end }) {
+                                    end = min(attribute.end, count)
                                 } else {
-                                    target.append((text: String(block.text[block.text.index(block.text.startIndex, offsetBy: index)..<block.text.index(block.text.startIndex, offsetBy: block.text.count)]), size: CGSize.zero))
-                                    
-                                    break
+                                    for attribute in block.attributes where attribute.start > offset && attribute.start < end {
+                                        end = attribute.start
+                                    }
                                 }
-                            }
-                        }
-                        
-                        for j in 0..<target.count {
-                            var segment = target[j]
-                            let key = "\(fontName)&\(fontSize)&\(segment.text)"
-                            var frameSize: CGSize
-                            
-                            if let value = self.textCache[key] {
-                                frameSize = value.1
-                            } else {
-                                let framesetter = self.createFramesetter(font: font, color: blackColor!, text: segment.text)
-                                var spaces = 0
-                                
-                                frameSize = CTFramesetterSuggestFrameSizeWithConstraints(framesetter, CFRange(), nil, CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude), nil)
-                                
-                                for char in segment.text.reversed() {
-                                    if char.isWhitespace {
+
+                                let boundary = block.current.index(start, offsetBy: end - offset)
+                                let text = String(block.current[start..<boundary])
+                                let key = cachePrefix + text
+                                let cached = self.textCache[key]
+                                let framesetter: CTFramesetter
+                                var size: CGSize
+
+                                start = boundary
+                                offset = end
+
+                                if let cached {
+                                    framesetter = cached.framesetter
+                                    size = cached.size
+                                } else {
+                                    var spaces = 0
+
+                                    framesetter = self.createFramesetter(font: font, color: blackColor!, text: text)
+                                    size = CTFramesetterSuggestFrameSizeWithConstraints(framesetter, CFRange(), nil, CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude), nil)
+                                    
+                                    for character in text.reversed() {
+                                        if !character.isWhitespace {
+                                            break
+                                        }
+
                                         spaces += 1
-                                    } else {
-                                        break
+                                    }
+
+                                    if spaces > 0 {
+                                        var character: UniChar = 0x0020
+                                        var glyph: CGGlyph = 0
+
+                                        if CTFontGetGlyphsForCharacters(font, &character, &glyph, 1) {
+                                            var advance = CGSize()
+
+                                            CTFontGetAdvancesForGlyphs(font, .horizontal, &glyph, &advance, 1)
+
+                                            size.width += advance.width * Double(spaces)
+                                        }
                                     }
                                 }
-                                
-                                if spaces > 0 {
-                                    var spaceCharacter: UniChar = 0x0020
-                                    var glyph: CGGlyph = 0
-                                    
-                                    if CTFontGetGlyphsForCharacters(font, &spaceCharacter, &glyph, 1) {
-                                        var advance = CGSize()
-                                        
-                                        CTFontGetAdvancesForGlyphs(font, .horizontal, &glyph, &advance, 1)
-                                        
-                                        frameSize.width += advance.width * Double(spaces)
-                                    }
-                                }
-                                
-                                self.textCache[key] = (framesetter, frameSize, nil)
+
+                                segments.append((cached == nil ? nil : key, framesetter, size, ceil(size.width), cached?.bounds, cached?.path))
                             }
-                            
-                            targetWidth += ceil(frameSize.width)
-                            segment.size = frameSize
-                            target[j] = segment
                         }
-                        
-                        let translation = fmod(fmod(block.elapsed, 60.0) / 60.0 + sin(block.scroll.step / 2.0 * .pi), 1.0) * -(targetWidth + margin) + block.shake.x
-                        
+
+                        let cycleWidth = targetWidth + margin
+                        let phase = fmod(fmod(block.elapsed, 60.0) / 60.0 + sin(block.scroll.step / 2.0 * .pi), 1.0)
+                        let translation = -phase * cycleWidth + block.shake.x
+                        let firstCopy = block.rtl ? -1.0 : 0.0
+                        let direction = block.rtl ? -1.0 : 1.0
+                        let rowX = translation * direction
+                        let copyLimit = max(2.0, ceil((viewportWidth * 2.0 + margin) / (cycleWidth * 2.0)) * 2.0)
+                        let lineY = lineHeight * Double(i)
+                        var x: CGFloat = 0
+                        var updatedTextCache = false
+
                         if block.rtl {
-                            repeat {
-                                for _ in 0..<2 {
-                                    var x = 0.0
-                                    
-                                    for segment in current.reversed() {
-                                        if offset - translation - x >= 0 && offset - translation - x - segment.size.width < self.bounds.size.width {
-                                            let key = "\(fontName)&\(fontSize)&\(segment.text)"
-                                            let transform = CGAffineTransformConcat(CGAffineTransformMakeTranslation(offset - translation - round(x) - ceil(segment.size.width), self.bounds.size.height - round(lineHeight * Double(i) + (lineHeight - segment.size.height) / 2.0)), CGAffineTransformConcat(CGAffineTransformMakeScale(1.0, -1.0), CGAffineTransformMakeTranslation(0.0, self.bounds.size.height)))
-                                            
-                                            if let value = self.textCache[key] {
-                                                if let path = value.2 {
-                                                    mutablePath.addPath(path, transform: transform)
-                                                } else {
-                                                    let path = self.createTextPath(frame: CTFramesetterCreateFrame(segment.framesetter!, CFRange(), CGPath(rect: CGRect(origin: CGPoint.zero, size: segment.size), transform: nil), nil))
-                                                    
-                                                    mutablePath.addPath(path, transform: transform)
-                                                    self.textCache[key] = (value.0, value.1, path)
-                                                }
-                                            } else {
-                                                mutablePath.addPath(self.createTextPath(frame: CTFramesetterCreateFrame(segment.framesetter!, CFRange(), CGPath(rect: CGRect(origin: CGPoint.zero, size: segment.size), transform: nil), nil)), transform: transform)
-                                            }
-                                        }
-                                        
-                                        x += ceil(segment.size.width)
-                                    }
-                                    
-                                    for segment in target {
-                                        offset += ceil(segment.size.width)
-                                    }
-                                    
-                                    offset += margin
+                            segments.reverse()
+                        }
+
+                        for segment in segments {
+                            let originX = rowX + (block.rtl ? x - segment.advance : x)
+                            var cachedPath = segment.path
+                            var cachedBounds = segment.bounds
+                            let path: CGPath
+
+                            if updatedTextCache, cachedPath == nil, let key = segment.key, let cached = self.textCache[key] {
+                                cachedPath = cached.path
+                                cachedBounds = cached.bounds
+                            }
+
+                            var left = cachedBounds?.minX ?? 0.0
+                            var right = cachedBounds?.maxX ?? segment.size.width
+                            var start = max(firstCopy, ceil(-(originX + right) / cycleWidth))
+                            var end = min(copyLimit, ceil((viewportWidth - (originX + left)) / cycleWidth))
+
+                            x += direction * segment.advance
+
+                            if let cachedPath {
+                                path = cachedPath
+                            } else {
+                                let visible = start < end
+
+                                if !visible && cachedBounds != nil {
+                                    continue
                                 }
-                            } while offset - margin < self.bounds.size.width * 2.0
-                        } else {
-                            repeat {
-                                for _ in 0..<2 {
-                                    var x = 0.0
-                                    
-                                    for segment in current {
-                                        if translation + offset + x + segment.size.width >= 0 && translation + offset + x < self.bounds.size.width {
-                                            let key = "\(fontName)&\(fontSize)&\(segment.text)"
-                                            let transform = CGAffineTransformConcat(CGAffineTransformMakeTranslation(translation + offset + round(x), self.bounds.size.height - round(lineHeight * Double(i) + (lineHeight - segment.size.height) / 2.0)), CGAffineTransformConcat(CGAffineTransformMakeScale(1.0, -1.0), CGAffineTransformMakeTranslation(0.0, self.bounds.size.height)))
-                                            
-                                            if let value = self.textCache[key] {
-                                                if let path = value.2 {
-                                                    mutablePath.addPath(path, transform: transform)
-                                                } else {
-                                                    let path = self.createTextPath(frame: CTFramesetterCreateFrame(segment.framesetter!, CFRange(), CGPath(rect: CGRect(origin: CGPoint.zero, size: segment.size), transform: nil), nil))
-                                                    
-                                                    mutablePath.addPath(path, transform: transform)
-                                                    self.textCache[key] = (value.0, value.1, path)
-                                                }
-                                            } else {
-                                                mutablePath.addPath(self.createTextPath(frame: CTFramesetterCreateFrame(segment.framesetter!, CFRange(), CGPath(rect: CGRect(origin: CGPoint.zero, size: segment.size), transform: nil), nil)), transform: transform)
+
+                                let framePath = CGPath(rect: CGRect(origin: .zero, size: segment.size), transform: nil)
+                                let frame = CTFramesetterCreateFrame(segment.framesetter, CFRange(), framePath, nil)
+
+                                if !visible {
+                                    let lines = CTFrameGetLines(frame)
+                                    let lineCount = CFArrayGetCount(lines)
+                                    var origins = [CGPoint](repeating: .zero, count: lineCount)
+                                    var bounds = CGRect.null
+
+                                    CTFrameGetLineOrigins(frame, CFRange(), &origins)
+
+                                    for j in 0..<lineCount {
+                                        let line = unsafeBitCast(CFArrayGetValueAtIndex(lines, j), to: CTLine.self)
+
+                                        bounds = bounds.union(CTLineGetBoundsWithOptions(line, .useGlyphPathBounds).offsetBy(dx: floor(origins[j].x), dy: 0))
+                                    }
+
+                                    if !bounds.isNull {
+                                        left = bounds.minX
+                                        right = bounds.maxX
+                                        start = max(firstCopy, ceil(-(originX + right) / cycleWidth))
+                                        end = min(copyLimit, ceil((viewportWidth - (originX + left)) / cycleWidth))
+
+                                        guard start < end else {
+                                            if let key = segment.key {
+                                                self.textCache[key] = (segment.framesetter, segment.size, bounds, nil)
+                                                updatedTextCache = true
                                             }
+
+                                            continue
                                         }
-                                        
-                                        x += ceil(segment.size.width)
                                     }
-                                    
-                                    for segment in target {
-                                        offset += ceil(segment.size.width)
-                                    }
-                                    
-                                    offset += margin
                                 }
-                            } while offset - margin < self.bounds.size.width * 2.0
+
+                                path = self.createTextPath(frame: frame)
+                                
+                                let bounds = path.boundingBoxOfPath
+
+                                if let key = segment.key {
+                                    self.textCache[key] = (segment.framesetter, segment.size, bounds, path)
+                                    updatedTextCache = true
+                                }
+
+                                let pathRight = bounds.maxX
+                                let pathLeft = bounds.minX
+
+                                if pathRight != right {
+                                    start = max(firstCopy, ceil(-(originX + pathRight) / cycleWidth))
+                                }
+
+                                if pathLeft != left {
+                                    end = min(copyLimit, ceil((viewportWidth - (originX + pathLeft)) / cycleWidth))
+                                }
+                            }
+
+                            if start < end && !path.isEmpty {
+                                let y = round(lineY + (lineHeight - segment.size.height) / 2.0)
+
+                                for copy in Int(start)..<Int(end) {
+                                    mutablePath.addPath(path, transform: CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: originX + Double(copy) * cycleWidth, ty: y))
+                                }
+                            }
                         }
                     }
                 }
-                
+
                 for i in stride(from: self.pinches.count - 1, through: 0, by: -1) {
                     if self.pinches[i].touches.allSatisfy({ (touch: UITouch) -> Bool in self.touches.contains(where: { $0.touch == touch }) }) {
                         let speed = 2.0
@@ -1869,53 +1876,32 @@ class WallView: UIView {
                 self.tracker.movement.y += self.tracker.velocity.y * deltaTime
             }
             
-            if let frames = self.backgroundFrames {
-                var image: CGImage? = nil
-                var updateRequired = false
-                
-                if let currentTime = self.currentTime {
-                    if frames.count > 1 {
-                        let nextTime = currentTime + deltaTime
-                        var previousImage: CGImage? = nil
-                        var nextImage: CGImage? = nil
-                        var delay = 0.0
-                        
-                        for frame in frames {
-                            let nextDelay = delay + frame.delay
-                            
-                            if currentTime >= delay && currentTime < nextDelay {
-                                previousImage = frame.image
-                            }
-                            
-                            if nextTime >= delay && nextTime < nextDelay {
-                                nextImage = frame.image
-                            }
-                            
-                            delay = nextDelay
+            if let frames = self.backgroundFrames, let firstFrame = frames.first {
+                let image: CGImage?
+
+                if let currentTime = self.currentTime, frames.count > 1 {
+                    let nextTime = currentTime + deltaTime
+                    var nextImage: CGImage? = nil
+                    var delay = 0.0
+
+                    for frame in frames {
+                        let nextDelay = delay + frame.delay
+
+                        if nextTime >= delay && nextTime < nextDelay {
+                            nextImage = frame.image
                         }
-                        
-                        if nextImage == nil {
-                            if previousImage != frames[0].image {
-                                updateRequired = true
-                            }
-                            
-                            image = frames[0].image
-                            self.currentTime = 0.0
-                        } else if previousImage == nextImage {
-                            image = nextImage
-                            self.currentTime = nextTime
-                        } else {
-                            updateRequired = true
-                            image = nextImage
-                            self.currentTime = nextTime
-                        }
-                    } else {
-                        image = frames[0].image
+
+                        delay = nextDelay
                     }
+
+                    image = nextImage ?? firstFrame.image
+                    self.currentTime = nextImage == nil ? 0.0 : nextTime
                 } else {
-                    image = frames[0].image
-                    updateRequired = true
-                    self.currentTime = 0.0
+                    image = firstFrame.image
+
+                    if self.currentTime == nil {
+                        self.currentTime = 0.0
+                    }
                 }
                 
                 if let image {
@@ -2001,64 +1987,36 @@ class WallView: UIView {
                     
                     let rect = CGRect(x: round(sx), y: round(sy), width: floor(sw), height: floor(sh))
                     
-                    if updateRequired, let imageLayer = self.imageLayer {
+                    if let imageLayer = self.imageLayer, rect.width > 0.0, rect.height > 0.0 {
                         let scaleX = self.bounds.size.width * displayScale / rect.size.width
                         let scaleY = self.bounds.size.height * displayScale / rect.size.height
-                        let size = CGSize(width: floor(Double(image.width) * scaleX / displayScale), height: floor(Double(image.height) * scaleY / displayScale))
-                        var i: CGImage? = nil
-                        let rendererFormat = UIGraphicsImageRendererFormat.default()
+                        let frame = CGRect(x: -floor(scaleX * rect.origin.x / displayScale), y: -floor(scaleY * rect.origin.y / displayScale), width: floor(scaleX * Double(image.width) / displayScale), height: floor(scaleY * Double(image.height) / displayScale))
                         
-                        rendererFormat.opaque = false
-                        rendererFormat.scale = self.traitCollection.displayScale
-                        rendererFormat.preferredRange = .standard
-                        
-                        let renderer = UIGraphicsImageRenderer(size: size, format: rendererFormat)
-                        
-                        i = renderer.image { rendererContext in
-                            let context = rendererContext.cgContext
-                            
-                            context.interpolationQuality = .high
-                            context.setAllowsAntialiasing(true)
-                            context.clear(CGRect(origin: CGPoint.zero, size: size))
-                            context.translateBy(x: 0.0, y: size.height)
-                            context.scaleBy(x: 1.0, y: -1.0)
-                            context.draw(image, in: CGRect(x: 0.0, y: 0.0, width: size.width, height: size.height))
-                        }.cgImage
-                        
-                        if self.sourceRect.equalTo(rect) {
-                            CATransaction.begin()
-                            CATransaction.setDisableActions(true)
-                            
-                            imageLayer.contents = i
-                            
-                            CATransaction.commit()
-                        } else {
-                            if let imageLayer = self.imageLayer {
+                        if imageLayer.frame != frame {
+                            if (imageLayer.contents as AnyObject?) !== image {
                                 CATransaction.begin()
                                 CATransaction.setDisableActions(true)
-                                
-                                imageLayer.frame = CGRect(x: -floor(scaleX * rect.origin.x / displayScale), y: -floor(scaleY * rect.origin.y / displayScale), width: floor(scaleX * Double(image.width) / displayScale), height: floor(scaleY * Double(image.height) / displayScale))
-                                imageLayer.contents = i
+
+                                imageLayer.frame = frame
+                                imageLayer.contents = image
+
+                                CATransaction.commit()
+                            } else {
+                                CATransaction.begin()
+                                CATransaction.setDisableActions(true)
+
+                                imageLayer.frame = frame
                                 
                                 CATransaction.commit()
                             }
-                            
-                            self.sourceRect = rect
-                        }
-                    } else if !self.sourceRect.equalTo(rect) {
-                        if let imageLayer = self.imageLayer {
-                            let scaleX = self.bounds.size.width * displayScale / rect.size.width
-                            let scaleY = self.bounds.size.height * displayScale / rect.size.height
-                            
+                        } else if (imageLayer.contents as AnyObject?) !== image {
                             CATransaction.begin()
                             CATransaction.setDisableActions(true)
-                            
-                            imageLayer.frame = CGRect(x: -floor(scaleX * rect.origin.x / displayScale), y: -floor(scaleY * rect.origin.y / displayScale), width: floor(scaleX * Double(image.width) / displayScale), height: floor(scaleY * Double(image.height) / displayScale))
-                            
+
+                            imageLayer.contents = image
+
                             CATransaction.commit()
                         }
-                        
-                        self.sourceRect = rect
                     }
                 }
             } else if self.currentTime == nil {
